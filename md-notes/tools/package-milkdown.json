@@ -1,0 +1,10 @@
+{
+  "_comment": "重建 vendor/milkdown 用。在有網路的機器上：cd tools && npm install (讀這個) && node build-milkdown.mjs",
+  "name": "md-notes-milkdown-build",
+  "private": true,
+  "dependencies": {
+    "@milkdown/crepe": "7.21.3",
+    "@milkdown/kit": "^7.21.3",
+    "esbuild": "^0.24.0"
+  }
+}

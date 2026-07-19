@@ -1,0 +1,244 @@
+/**
+ * js/editor/milkdown-editor.js
+ * ───────────────────────────────────────────────────────────────
+ * 責任：用 Milkdown Crepe 當編輯器核心，接回本專案的 state / 存檔。
+ *       取代自製的 live-editor（那套手動管焦點/重繪會有「點這裡壞那裡」的 bug）。
+ * 依賴：milkdown（打包版）、core/state、core/bus
+ * 不做：不自己管區塊/焦點（交給 ProseMirror）；不碰 frontmatter 顯示（props-panel 管）。
+ *
+ *   ★ Milkdown 是 Markdown 優先的 WYSIWYG：編輯 Markdown、即時渲染。正是 A1 要的。
+ *   ★ Crepe 內建：浮動工具列、斜線選單(/)、表格編輯(Excel式)、程式碼(CodeMirror)、
+ *     圖片區塊、KaTeX 公式。使用者清單上一堆功能免費得到。
+ *   ★ 資料流仍是「Markdown 唯一真相」：Milkdown 的內容變更 -> 取出 Markdown -> state。
+ */
+
+import { Crepe, listener, listenerCtx, editorViewCtx, parserCtx } from "milkdown";
+import bus from "../core/bus.js";
+import state from "../core/state.js";
+
+let crepe = null;
+let root = null;
+let suppressChange = false;  // 程式設值時，避免回頭觸發 state 更新造成迴圈
+let imageResolver = null;    // 由 main 注入：把 .md 圖片路徑解析成可顯示的 blob URL（見 proxyDomURL）
+
+// main 於啟動時注入圖片來源解析器（讀本機圖檔 → blob URL）。晚綁定：設定前後皆安全。
+export function setImageResolver(fn) { imageResolver = fn; }
+
+// frontmatter 由 props-panel/title-bar 專屬管理，不進 Milkdown 正文。
+// 拆出 frontmatter 與正文：Milkdown 只吃正文。
+function splitFrontmatter(md) {
+  const text = String(md ?? "");
+  if (text.startsWith("---\n")) {
+    const end = text.indexOf("\n---", 4);
+    if (end !== -1) {
+      const after = end + 4;
+      const fm = text.slice(0, after);
+      // frontmatter 收尾 --- 後面通常跟著 \n 或 \n\n（空行）。
+      // 去掉緊接的換行與空白行，讓正文從實際內容開始（否則 Milkdown 會多空行）。
+      const body = text.slice(after).replace(/^\n+/, "");
+      return { fm, body };
+    }
+  }
+  return { fm: "", body: text };
+}
+
+let currentFm = "";  // 目前的 frontmatter（存檔時要接回正文前）
+
+// 建立 Crepe 編輯器
+async function createEditor(body) {
+  if (crepe) { await crepe.destroy(); crepe = null; }
+  root.innerHTML = "";
+
+  crepe = new Crepe({
+    root,
+    defaultValue: body || "",
+    // ★ Crepe 預設不渲染 mermaid（官方確認）。用 CodeMirror feature 的 renderPreview
+    //   攔截 language === "mermaid" 的程式碼區塊，交給我們 vendor 的 mermaid 引擎渲染成 SVG。
+    //   這是 Milkdown 官方推薦的接法（discussions #1479）。
+    featureConfigs: {
+      [Crepe.Feature.CodeMirror]: {
+        // ★ Crepe 會傳第三參數 setPreview(node)。非同步渲染時，算完後呼叫它「換上新節點」，
+        //   Milkdown 才會重新掛載。原本「回傳 placeholder 再改它的 innerHTML」行不通——
+        //   preview 面板是把節點『序列化成 HTML 字串』快照掉的，事後改原節點不會反映，
+        //   這正是一直卡在「圖表渲染中…」的真正原因。
+        renderPreview: (language, content, setPreview) => {
+          const lang = (language || "").toLowerCase();
+          const code = (content || "").trim();
+          if (!code) return null;
+
+          if (lang === "mermaid") {
+            const holder = document.createElement("div");
+            holder.className = "mermaid-preview";
+            holder.textContent = "圖表渲染中…";
+            renderMermaidInto(holder, code, setPreview); // 完成 → setPreview 換上新節點
+            return holder;                               // 先顯示 placeholder
+          }
+
+          if (lang === "svg") {
+            // SVG 是同步的：包一層容器直接回傳即可。Milkdown 的 preview 淨化器（uHe）會
+            // 再淨化一次；已實測 <svg>/<rect>/<circle>/<path>/<text> 存活、<script>/onload 被擋。
+            const holder = document.createElement("div");
+            holder.className = "svg-preview";
+            holder.innerHTML = code;
+            return holder;
+          }
+
+          return null; // 其他語言不預覽，維持正常程式碼區塊
+        },
+        // ★ 公式 / mermaid / SVG 這類「有預覽」的程式碼區塊，預設只顯示渲染結果、把原始碼收起來
+        //   （點區塊上的「Edit」才展開原始碼）。純程式碼區塊（無預覽）不受影響，照常顯示原始碼。
+        previewOnlyByDefault: true,
+      },
+      // ★ 圖片：磁碟 .md 存乾淨的相對路徑；顯示時用 proxyDomURL 把路徑即時讀成 blob URL 給 <img>。
+      //   本機圖檔沒透過 HTTP 提供，直接拿路徑當 src 載不到；proxyDomURL 支援回傳 Promise，剛好用來讀本機檔。
+      [Crepe.Feature.ImageBlock]: {
+        proxyDomURL: (src) => (imageResolver ? imageResolver(src) : src),
+      },
+    },
+  });
+
+  // 監聽內容變更 -> 併回 state（含 frontmatter）
+  crepe.editor.config((ctx) => {
+    ctx.get(listenerCtx).markdownUpdated((_, markdown) => {
+      if (suppressChange) return;
+      const full = currentFm ? currentFm + "\n\n" + markdown : markdown;
+      state.setMarkdown(full, "edit");
+    });
+  }).use(listener);
+
+  await crepe.create();
+}
+
+// 用 mermaid 引擎把語法渲染成 SVG，算完後透過 setPreview 交付「新節點」給 Milkdown 掛載。
+// ★ 這裡一次處理三個雷：
+//   1. 交付方式：不能改 placeholder 的 innerHTML（preview 面板已快照，改了不反映）→ 用 setPreview 換節點。
+//   2. 量測：mermaid.render 需要目標暫掛「真實 DOM」量測尺寸 → 用已掛 document.body 的隱藏 sandbox。
+//   3. 保險：render 逾時就顯示錯誤框，任何情況都不讓 UI 卡死在「圖表渲染中…」。
+let mermaidMod = null;
+let mermaidInitDone = false;
+let mermaidSandbox = null;
+
+function getMermaidSandbox() {
+  if (mermaidSandbox && document.body.contains(mermaidSandbox)) return mermaidSandbox;
+  mermaidSandbox = document.createElement("div");
+  mermaidSandbox.style.cssText = "position:absolute;left:-99999px;top:0;width:800px;visibility:hidden;";
+  document.body.appendChild(mermaidSandbox);
+  return mermaidSandbox;
+}
+
+// 交付結果：優先用 setPreview（換節點，觸發 Milkdown 重新渲染）；沒有才退回改 placeholder。
+function deliverPreview(setPreview, placeholder, node) {
+  if (typeof setPreview === "function") setPreview(node);
+  else { placeholder.innerHTML = ""; placeholder.appendChild(node); }
+}
+
+function makeErrorBox(msg) {
+  const box = document.createElement("div");
+  box.className = "block-error";
+  box.textContent = msg;
+  return box;
+}
+
+async function renderMermaidInto(placeholder, code, setPreview) {
+  try {
+    if (!mermaidMod) {
+      mermaidMod = (await import("mermaid")).default;
+    }
+    if (!mermaidMod) {
+      deliverPreview(setPreview, placeholder, makeErrorBox("mermaid 未載入（請確認 vendor/mermaid.min.js）"));
+      return;
+    }
+    if (!mermaidInitDone) {
+      mermaidMod.initialize({ startOnLoad: false, securityLevel: "strict", fontFamily: "inherit" });
+      mermaidInitDone = true;
+    }
+    const id = "mmd-" + Math.random().toString(36).slice(2, 8);
+    // 第三參數傳「已在 DOM 的容器」給 mermaid 量測；再加逾時保險，避免任何情況下無限卡住。
+    const rendered = mermaidMod.render(id, code, getMermaidSandbox());
+    const timeout = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("渲染逾時（8 秒）")), 8000));
+    const { svg } = await Promise.race([rendered, timeout]);
+
+    const box = document.createElement("div");
+    box.className = "mermaid-preview";
+    box.innerHTML = svg;
+    deliverPreview(setPreview, placeholder, box);
+  } catch (err) {
+    deliverPreview(setPreview, placeholder, makeErrorBox("Mermaid 語法錯誤：" + ((err && err.message) || err)));
+  }
+}
+
+// 用目前 state 內容重建編輯器（開檔、外部變更時）
+async function loadFromState() {
+  const { fm, body } = splitFrontmatter(state.getMarkdown());
+  currentFm = fm;
+  suppressChange = true;
+  await createEditor(body);
+  suppressChange = false;
+}
+
+export async function init(container) {
+  root = container;
+
+  // 開檔 -> 重建
+  bus.on("note:opened", () => { loadFromState(); });
+
+  // 插入表格：用 parser 把 Markdown 表格轉成節點插到游標處；失敗才退回 Markdown 重載。
+  bus.on("editor:insert-table", () => {
+    if (!crepe) return;
+    const md = "| 欄 1 | 欄 2 | 欄 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
+    try {
+      crepe.editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const parser = ctx.get(parserCtx);
+        const doc = parser(md);
+        const node = doc && doc.firstChild;
+        if (!node) throw new Error("表格解析失敗");
+        const { state: pmState, dispatch } = view;
+        dispatch(pmState.tr.replaceSelectionWith(node, false));
+      });
+    } catch (err) {
+      const cur = state.getMarkdown();
+      state.setMarkdown(cur ? cur + "\n\n" + md : md, "insert");
+    }
+  });
+
+  // 圖片存好後 -> 在編輯器插入 Markdown 圖片語法
+  bus.on("images:inserted", ({ links }) => {
+    if (!crepe) return;
+    // ★ 插入「真正的圖片節點」，而不是純文字。之前用 insertText 插入 `![](...)` 字串，
+    //   ProseMirror 只當成字面文字顯示（就是畫面看到 ![]() 的原因）。
+    try {
+      crepe.editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const { state: pmState, dispatch } = view;
+        const imageType = pmState.schema.nodes.image;
+        if (!imageType) throw new Error("schema 無 image 節點");
+        let tr = pmState.tr;
+        for (const src of links) {
+          tr = tr.replaceSelectionWith(imageType.create({ src }), false);
+        }
+        dispatch(tr);
+      });
+    } catch (err) {
+      // 退路：併入 state 以 Markdown 重載，Milkdown 會把 ![](...) 解析成正式圖片節點（至少 .md 正確）。
+      const md = links.map((l) => `![](${l})`).join("\n\n");
+      const cur = state.getMarkdown();
+      state.setMarkdown(cur ? cur + "\n\n" + md : md, "paste");
+    }
+  });
+
+  // 外部變更（貼上、標籤/標題改動）-> 更新編輯器內容
+  bus.on("state:changed", ({ origin }) => {
+    if (origin === "edit") return;
+    if (origin === "title" || origin === "props") {
+      currentFm = splitFrontmatter(state.getMarkdown()).fm;
+      return;
+    }
+    loadFromState();
+  });
+
+  await loadFromState();
+}
+
+export default { init, setImageResolver };

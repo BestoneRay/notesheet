@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>剪貼簿診斷（單檔版）</title>
+<!--
+  ═══════════════════════════════════════════════════════════════════
+  這是一支「零依賴、可以用 file:// 直接雙擊開」的診斷器。
+
+  跟 tools/clip-dump.html 的差別：
+    - 那支要跑 localhost（因為它 import 了 vendor/turndown 做基準線）
+    - 這支完全不 import 任何東西，所以雙擊就能開，不需要伺服器
+
+  目的只有一個：看清楚你複製的內容，原始 LaTeX 到底在不在 text/html 裡。
+  ═══════════════════════════════════════════════════════════════════
+-->
+<style>
+  :root {
+    --ink:#1a1a1a; --dim:#6b6b6b; --line:#d8d5cc; --bg:#faf9f6;
+    --panel:#fff; --hit:#0f6e56; --miss:#9a9a9a; --warn:#a32d2d;
+    --mono:ui-monospace,"Cascadia Code",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:24px;background:var(--bg);color:var(--ink);
+    font:14px/1.6 system-ui,"Noto Sans TC",sans-serif;max-width:1000px}
+  h1{font-size:18px;font-weight:500;margin:0 0 4px}
+  h2{font-size:14px;font-weight:500;margin:26px 0 8px;color:var(--dim)}
+  .sub{color:var(--dim);margin:0 0 18px}
+  #drop{border:2px dashed var(--line);border-radius:8px;padding:34px;
+    text-align:center;color:var(--dim);background:var(--panel);cursor:text;outline:none}
+  #drop:focus{border-color:var(--hit);color:var(--ink)}
+  pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;
+    padding:12px;overflow:auto;max-height:340px;font-family:var(--mono);
+    font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;margin:0}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  td,th{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+  th{background:var(--panel);font-weight:500}
+  td.n{font-family:var(--mono);font-size:12px}
+  .hit{color:var(--hit);font-weight:500}
+  .miss{color:var(--miss)}
+  .warn{color:var(--warn);font-weight:500}
+  button{font:inherit;padding:6px 14px;border:1px solid var(--line);
+    background:var(--panel);border-radius:6px;cursor:pointer;margin-right:8px}
+  button:hover{border-color:var(--ink)}
+  .verdict{border-radius:6px;padding:12px 14px;font-size:13px;line-height:1.7}
+  .v-good{background:#e7f4ee;border:1px solid #9fd9c3}
+  .v-bad{background:#fbeaea;border:1px solid #edb4b4}
+  .v-plain{background:#fff8e6;border:1px solid #f0d9a0}
+</style>
+</head>
+<body>
+
+<h1>剪貼簿診斷（單檔版）</h1>
+<p class="sub">從 AI 介面選取 → Ctrl+C → 點下面的框 → Ctrl+V。這支可以直接雙擊開，不用伺服器。</p>
+
+<div id="drop" contenteditable="true" tabindex="0">點這裡，然後貼上</div>
+
+<div id="out" hidden>
+  <h2>判定</h2>
+  <div id="verdict" class="verdict"></div>
+
+  <h2>剪貼簿 flavor</h2>
+  <pre id="flavors"></pre>
+
+  <h2>數學節點探針 — 原始 LaTeX 藏在哪</h2>
+  <table id="probe"><tbody></tbody></table>
+
+  <h2>text/html 原文（縮排過）</h2>
+  <pre id="html"></pre>
+
+  <h2>存證</h2>
+  <button id="dl">下載 text/html</button>
+  <span class="sub">下載後把檔案傳給我，或直接把上面「探針」表格截圖。</span>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var lastHtml = "";
+
+  // 每一列 = 一個「原始 LaTeX 可能藏身處」
+  var PROBES = [
+    { sel: 'annotation[encoding="application/x-tex"]', what: "★ KaTeX 原始 LaTeX", star: true },
+    { sel: 'script[type="math/tex"]',                  what: "★ MathJax v2 原始 TeX", star: true },
+    { sel: "[data-latex]",                             what: "★ data-latex 屬性", star: true },
+    { sel: "[data-original]",                          what: "★ data-original 屬性", star: true },
+    { sel: "[data-tex]",                               what: "★ data-tex 屬性", star: true },
+    { sel: ".katex",             what: "KaTeX 容器", star: false },
+    { sel: ".katex-display",     what: "KaTeX 區塊公式", star: false },
+    { sel: "mjx-container",      what: "MathJax v3 容器", star: false },
+    { sel: "mjx-assistive-mml",  what: "MathJax MathML（有損）", star: false },
+    { sel: "math",               what: "裸 MathML", star: false },
+    { sel: "table",              what: "表格結構", star: false },
+    { sel: "pre code, pre",      what: "程式碼區塊", star: false }
+  ];
+
+  function esc(s) {
+    return String(s).replace(/[&<>]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c];
+    });
+  }
+
+  function pretty(html) {
+    return html.replace(/></g, ">\n<").split("\n")
+      .map(function (l) { return l.trim(); })
+      .filter(Boolean).join("\n");
+  }
+
+  function pick(node) {
+    if (node.tagName === "ANNOTATION" || node.tagName === "SCRIPT") return node.textContent;
+    for (var i = 0; i < node.attributes.length; i++) {
+      var a = node.attributes[i];
+      if (/latex|original|tex/i.test(a.name)) return a.value;
+    }
+    return null;
+  }
+
+  $("drop").addEventListener("paste", function (e) {
+    e.preventDefault();
+    var cd = e.clipboardData || window.clipboardData;
+    lastHtml = cd.getData("text/html") || "";
+    var plain = cd.getData("text/plain") || "";
+
+    var types = cd.types ? [].slice.call(cd.types) : [];
+    $("flavors").textContent = types.map(function (t) {
+      var v = cd.getData(t) || "";
+      return (t + "                       ").slice(0, 24) + String(v.length) + " 字元";
+    }).join("\n") || "(空的)";
+
+    var doc = new DOMParser().parseFromString(lastHtml, "text/html");
+
+    var latexFound = false;
+    var rows = PROBES.map(function (p) {
+      var nodes = doc.querySelectorAll(p.sel);
+      var n = nodes.length;
+      var sample = "";
+      if (n && p.star) {
+        var got = pick(nodes[0]);
+        if (got) { sample = esc(String(got).slice(0, 100)); latexFound = true; }
+      }
+      return "<tr><td class='n'>" + esc(p.sel) + "</td><td>" + esc(p.what) +
+        "</td><td class='" + (n ? "hit" : "miss") + "'>" + (n ? n + " 個" : "—") +
+        "</td><td class='n'>" + sample + "</td></tr>";
+    }).join("");
+
+    $("probe").querySelector("tbody").innerHTML =
+      "<tr><th>選擇器</th><th>意義</th><th>命中</th><th>取到的原始碼</th></tr>" + rows;
+
+    var v;
+    if (latexFound) {
+      v = { cls: "v-good", html: "<b>救得回來。</b> 原始 LaTeX 確實藏在 text/html 的 DOM 裡" +
+        "（上表有 ★ 命中並取到原始碼）。攔 paste、改讀 text/html、抓那個節點就能無損還原。" +
+        "你目前遇到的錯亂是因為程式吃到了 text/plain（畫面刮下來的），不是內容真的遺失。" };
+    } else if (doc.querySelector(".katex, mjx-container, math")) {
+      v = { cls: "v-bad", html: "<b>可能救不回來。</b> text/html 裡有公式的<em>排版節點</em>" +
+        "（.katex / mjx-container / math），但<b>沒有夾帶原始 LaTeX</b>。" +
+        "退路是把 MathML 反轉成 LaTeX（會有損），或請來源用『複製為 LaTeX』的按鈕。" };
+    } else if (/%%/.test(lastHtml) || /%%/.test(plain)) {
+      v = { cls: "v-plain", html: "<b>來源把公式序列化成 %% 佔位符了。</b> " +
+        "這種情況原始 LaTeX 沒進剪貼簿，Turndown 無解。需要換複製方式。" };
+    } else {
+      v = { cls: "v-plain", html: "<b>沒偵測到任何數學節點。</b> " +
+        "很可能整段就是 text/plain（畫面刮下來的純文字），text/html 裡沒有結構。" +
+        "請確認你是從<b>渲染後的畫面</b>選取，而不是從某個純文字框複製。" +
+        "也可能是這個來源不提供 text/html——把下方原文截給我看。" };
+    }
+    $("verdict").className = "verdict " + v.cls;
+    $("verdict").innerHTML = v.html;
+
+    $("html").textContent = lastHtml ? pretty(lastHtml) : "(text/html 是空的 —— 這本身就是重要線索)";
+    $("out").hidden = false;
+    $("drop").textContent = "已擷取。再貼一次可覆蓋。";
+  });
+
+  $("dl").addEventListener("click", function () {
+    if (!lastHtml) return;
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([lastHtml], { type: "text/plain;charset=utf-8" }));
+    a.download = "clip.html";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+})();
+</script>
+
+</body>
+</html>

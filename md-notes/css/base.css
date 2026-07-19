@@ -1,0 +1,230 @@
+/* css/base.css — 版面骨架與重置。不放顏色（顏色在 theme.css）。 */
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.7;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 工具列 */
+#toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 主版面：側邊 + 工作區 */
+#layout { flex: 1 1 auto; display: flex; min-height: 0; }
+#sidebar {
+  flex: 0 0 220px;
+  overflow-y: auto;
+  padding: 8px;
+}
+#workspace { flex: 1 1 auto; position: relative; overflow: hidden; min-width: 0; }
+
+/* 側邊欄／工作區可拖拉分界線：8px 抓取區，中央一條可見細線（就是這條取代側邊欄右框線）。
+   抓取區比可見線寬很多，且線在正中央 → 抓那條線就會作用。 */
+#sidebar-resizer {
+  flex: 0 0 8px;
+  position: relative;
+  z-index: 5;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+}
+#sidebar-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+  transition: background 0.15s, width 0.15s;
+}
+#sidebar-resizer:hover, body.resizing #sidebar-resizer { background: var(--accent-soft); }
+#sidebar-resizer:hover::before,
+body.resizing #sidebar-resizer::before { background: var(--accent); width: 2px; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing #viewer { pointer-events: none; }   /* 拖動時避免編輯器搶滑鼠 */
+#viewer {
+  height: 100%;
+  overflow-y: auto;
+  padding: 32px 48px;
+  max-width: 860px;
+  margin: 0 auto;
+}
+#canvas { position: absolute; inset: 0; overflow: hidden; }
+
+/* 按鈕基本形 */
+.tool-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 32px; padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.tool-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--surface-hover); }
+.tool-btn svg { display: block; }
+.tool-status { margin-left: auto; font-size: 13px; color: var(--dim); }
+
+/* 側邊筆記項 */
+.note-item {
+  display: block; width: 100%; text-align: left;
+  padding: 6px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink);
+  font: inherit; cursor: pointer;
+}
+.note-item:hover { background: var(--surface-hover); }
+.note-item.active { background: var(--accent-soft); color: var(--accent); }
+.sidebar-empty { color: var(--dim); font-size: 13px; padding: 8px; }
+
+/* ── 側邊：資料夾樹（Obsidian 式）── */
+.tree-header { display: flex; gap: 6px; margin-bottom: 6px; }
+.tree-act {
+  font: inherit; font-size: 12px; line-height: 1.4; white-space: nowrap;
+  padding: 2px 8px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--surface); color: var(--dim); cursor: pointer;
+}
+.tree-act:hover { border-color: var(--accent); color: var(--accent); }
+
+.tree-row {
+  position: relative; display: flex; align-items: center; gap: 4px;
+  padding-top: 4px; padding-bottom: 4px; padding-right: 6px;
+  border-radius: 6px; color: var(--ink); cursor: pointer;
+  font: inherit; user-select: none;
+}
+.tree-row:hover { background: var(--surface-hover); }
+.tree-tri { flex: 0 0 12px; color: var(--dim); font-size: 10px; text-align: center; }
+.tree-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-file.active { background: var(--accent-soft); color: var(--accent); }
+.tree-row.selected { background: #dbeafe; box-shadow: inset 2px 0 0 var(--accent); }
+.tree-row.drop-above { box-shadow: inset 0 2px 0 0 var(--accent); }
+.tree-row.drop-below { box-shadow: inset 0 -2px 0 0 var(--accent); }
+
+/* 「⋯」更多動作鈕：只在 hover 該列時顯示，佔一點點寬度、不蓋名稱 */
+.tree-more {
+  flex: 0 0 auto; visibility: hidden;
+  border: none; background: transparent; color: var(--dim);
+  cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 4px;
+}
+.tree-row:hover .tree-more { visibility: visible; }
+.tree-more:hover { background: var(--surface); color: var(--ink); }
+
+/* 「⋯」彈出選單（position:fixed，座標由 JS 設）*/
+.tree-menu {
+  position: fixed; z-index: 1200; min-width: 150px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.18); padding: 4px; display: flex; flex-direction: column;
+}
+.menu-item {
+  border: none; background: transparent; text-align: left; cursor: pointer;
+  padding: 6px 10px; border-radius: 5px; font: inherit; color: var(--ink);
+}
+.menu-item:hover { background: var(--surface-hover); }
+.menu-item-danger { color: #c0392b; }
+.menu-item-danger:hover { background: #fbeeee; }
+
+.tree-act-danger { color: #c0392b; }
+.tree-act-danger:hover { border-color: #c0392b; color: #c0392b; }
+.tree-danger-bar { border-color: #e6bcbc; background: #fbeeee; }
+.tree-del-label { color: #c0392b; }
+
+/* 就地輸入框（取代 prompt）：標籤獨立一行、輸入框放大整列寬、下方即時預覽完整路徑 */
+.tree-input-bar {
+  display: flex; flex-direction: column; gap: 5px;
+  margin-bottom: 8px; padding: 8px; border-radius: 6px;
+  background: var(--surface-hover); border: 1px solid var(--line);
+}
+.tree-input-label { font-size: 12px; color: var(--dim); }
+.tree-input-row { display: flex; gap: 4px; align-items: center; }
+.tree-input {
+  flex: 1 1 auto; min-width: 0; font: inherit; font-size: 14px;
+  padding: 6px 10px; border: 1px solid var(--accent); border-radius: 5px;
+  background: var(--surface); color: var(--ink); outline: none;
+}
+.tree-input-preview { font-size: 11px; color: var(--accent); word-break: break-all; }
+
+@media (max-width: 720px) {
+  #sidebar { flex-basis: 160px; }
+  #viewer { padding: 20px; }
+}
+
+/* ── 側邊：筆記清單 + 大綱分區 ── */
+#note-list { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+#outline { font-size: 13px; }
+.outline-title { color: var(--dim); padding: 4px 10px; font-weight: 600; }
+.outline-empty { color: var(--dim); padding: 6px 10px; }
+.outline-item {
+  display: block; width: 100%; text-align: left;
+  border: 0; background: transparent; color: var(--ink);
+  padding: 3px 10px; cursor: pointer; font: inherit;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.outline-item:hover { color: var(--accent); }
+.outline-l1 { padding-left: 10px; font-weight: 600; }
+.outline-l2 { padding-left: 22px; }
+.outline-l3 { padding-left: 34px; }
+.outline-l4 { padding-left: 46px; }
+.outline-l5, .outline-l6 { padding-left: 58px; color: var(--dim); }
+
+/* 標題框在 workspace 頂部，viewer 要留出空間 */
+#workspace { display: flex; flex-direction: column; }
+#viewer { flex: 1 1 auto; }
+
+/* ── 功能說明面板（Modal）── */
+#help-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.4); padding: 24px;
+}
+#help-overlay[hidden] { display: none; }
+.help-modal {
+  position: relative; width: 100%; max-width: 680px; max-height: 85vh; overflow-y: auto;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 12px 44px rgba(0, 0, 0, 0.28);
+}
+.help-close {
+  position: absolute; top: 8px; right: 12px;
+  border: none; background: transparent; color: var(--dim);
+  font-size: 24px; line-height: 1; cursor: pointer;
+}
+.help-close:hover { color: var(--accent); }
+.help-body { padding: 22px 28px 28px; }
+.help-body h2 { margin: 0; font-size: 20px; }
+.help-body .help-sub { margin: 4px 0 0; color: var(--dim); font-size: 13px; }
+.help-body h3 {
+  margin: 22px 0 6px; font-size: 15px; color: var(--accent);
+  border-bottom: 1px solid var(--line); padding-bottom: 4px;
+}
+.help-body ul { margin: 6px 0 0; padding-left: 20px; }
+.help-body li { font-size: 14px; line-height: 1.75; margin: 2px 0; }
+.help-body .help-note { margin: 6px 0 0; color: var(--dim); font-size: 13px; }
+.help-body code {
+  background: var(--surface-hover); padding: 1px 5px; border-radius: 4px;
+  font-family: monospace; font-size: 13px;
+}
+.help-body kbd {
+  background: var(--surface-hover); border: 1px solid var(--line); border-radius: 4px;
+  padding: 1px 6px; font-size: 12px; font-family: monospace; white-space: nowrap;
+}
+.help-keys { columns: 2; }
+.help-keys li { break-inside: avoid; }
+
+/* ── 整篇原始碼檢視／編輯（覆蓋在編輯器上）── */
+#source-view { position: absolute; inset: 0; z-index: 20; display: flex; background: var(--bg); }
+#source-view[hidden] { display: none; }
+#source-textarea {
+  flex: 1 1 auto; border: none; outline: none; resize: none;
+  padding: 24px 32px; background: var(--bg); color: var(--ink);
+  font-family: monospace; font-size: 14px; line-height: 1.7;
+}

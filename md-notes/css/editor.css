@@ -1,0 +1,96 @@
+/* css/editor.css — 心智圖畫布與 tooltip 樣式。 */
+
+/* ── 畫布 ── */
+.canvas-root { background: var(--bg); cursor: grab; }
+.canvas-root:active { cursor: grabbing; }
+.canvas-world { position: absolute; inset: 0; transform-origin: 0 0; }
+.canvas-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.canvas-edge { stroke: var(--dim); stroke-width: 2; }
+
+.canvas-node {
+  position: absolute;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.06);
+  cursor: move;
+  user-select: none;
+}
+.canvas-node-text {
+  padding: 10px 12px; outline: none; cursor: text;
+  min-height: 40px; word-break: break-word;
+}
+.canvas-port {
+  position: absolute; right: -7px; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--surface); cursor: crosshair;
+}
+
+/* 節點形狀 */
+.canvas-node.shape-rect { border-radius: 4px; }
+.canvas-node.shape-rounded { border-radius: 18px; }
+.canvas-node.shape-ellipse { border-radius: 50%; }
+.canvas-node.shape-ellipse .canvas-node-text { text-align: center; }
+.canvas-node.shape-diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.canvas-node.shape-diamond .canvas-node-text { text-align: center; padding: 18px 16px; }
+
+/* 形狀切換鈕（左上，hover 顯示）*/
+.canvas-shape-btn {
+  position: absolute; left: 4px; top: 3px; width: 16px; height: 16px;
+  font-size: 12px; line-height: 16px; text-align: center; color: var(--dim);
+  cursor: pointer; opacity: 0; border-radius: 4px;
+}
+.canvas-node:hover .canvas-shape-btn { opacity: 0.65; }
+.canvas-shape-btn:hover { opacity: 1; background: var(--surface-hover); }
+
+/* 縮放把手（右下角，hover 顯示）*/
+.canvas-resize {
+  position: absolute; right: 0; bottom: 0; width: 14px; height: 14px;
+  cursor: nwse-resize; opacity: 0;
+  background: linear-gradient(135deg, transparent 50%, var(--accent) 50%);
+  border-radius: 0 0 4px 0;
+}
+.canvas-node:hover .canvas-resize { opacity: 0.6; }
+.canvas-resize:hover { opacity: 1; }
+
+/* 節點內 Markdown 渲染的排版重置（緊湊）*/
+.canvas-node-text > :first-child { margin-top: 0; }
+.canvas-node-text > :last-child { margin-bottom: 0; }
+.canvas-node-text p { margin: 0.3em 0; }
+.canvas-node-text ul, .canvas-node-text ol { margin: 0.3em 0; padding-left: 1.3em; }
+.canvas-node-text h1, .canvas-node-text h2, .canvas-node-text h3, .canvas-node-text h4 { margin: 0.3em 0; font-size: 1.05em; font-weight: 700; }
+.canvas-node-text code { background: var(--surface-hover); padding: 0 4px; border-radius: 3px; }
+.canvas-node-text img { max-width: 100%; }
+
+/* ── tooltip（hover 顯示名稱/快捷鍵/簡介）── */
+.tooltip {
+  position: fixed; z-index: 1000;
+  background: var(--ink); color: var(--bg);
+  border-radius: 8px; padding: 8px 10px; max-width: 260px;
+  font-size: 12.5px; line-height: 1.5;
+  box-shadow: 0 4px 16px rgba(0,0,0,.2);
+  pointer-events: none;
+}
+.tip-head { display: flex; align-items: center; gap: 8px; }
+.tip-name { font-weight: 600; }
+.tip-key {
+  font-family: var(--font-mono); font-size: 11px;
+  background: rgba(255,255,255,.15); padding: 1px 6px; border-radius: 4px;
+}
+.tip-desc { margin-top: 4px; opacity: .85; }
+
+/* ── Milkdown 內 mermaid 預覽 ── */
+.mermaid-preview { display: flex; justify-content: center; padding: 12px; }
+.mermaid-preview svg { max-width: 100%; height: auto; }
+
+/* ── Milkdown 內 ```svg 程式碼區塊預覽 ── */
+.svg-preview { display: flex; justify-content: center; padding: 12px; }
+.svg-preview svg { max-width: 100%; height: auto; }
+.block-error {
+  color: var(--error, #b3352c); background: var(--code-bg, #f5f3ef);
+  border: 1px solid var(--error, #b3352c); border-radius: 6px;
+  padding: 8px 12px; font-size: 13px; font-family: var(--font-mono, monospace);
+}
+
+/* 讓 Milkdown 內建表格的儲存格更好點（加大最小寬度）*/
+.ProseMirror table td, .ProseMirror table th { min-width: 56px; }

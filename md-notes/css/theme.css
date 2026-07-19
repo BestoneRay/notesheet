@@ -1,0 +1,35 @@
+/* css/theme.css — 視覺方向：暖灰底 + 靛藍點綴。克制、護眼、適合長時間整理資料。 */
+
+:root {
+  --font-ui: "Inter", -apple-system, "Segoe UI", "Noto Sans TC", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "Fira Code", Consolas, monospace;
+
+  --bg: #faf9f7;
+  --surface: #ffffff;
+  --surface-hover: #f1efec;
+  --ink: #2b2a28;
+  --dim: #8a8681;
+  --line: #e3e0da;
+
+  --accent: #4f5bd5;          /* 靛藍：連結、作用中 */
+  --accent-soft: #ecedfb;
+  --code-bg: #f5f3ef;
+  --error: #b3352c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1a1917;
+    --surface: #232120;
+    --surface-hover: #2c2a28;
+    --ink: #e8e4dd;
+    --dim: #8f8a82;
+    --line: #34312d;
+    --accent: #9aa2f0;
+    --accent-soft: #2a2c46;
+    --code-bg: #232120;
+    --error: #e07a70;
+  }
+}
+
+body { background: var(--bg); color: var(--ink); }

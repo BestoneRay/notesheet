@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>筆記</title>
+<!-- 內嵌透明 favicon，避免瀏覽器自動去要 /favicon.ico 造成無害的 404 -->
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📝</text></svg>">
+
+<!--
+  ═══════════════════════════════════════════════════════════════════
+  這個檔案裡沒有任何業務邏輯，未來也不應該有。
+  它只做三件事：載入樣式、宣告 import map、掛載 DOM 容器。
+
+  ★ 所有路徑都指向 ./vendor/ —— 執行時完全不連外。
+    CDN 只在 tools/vendor.py 執行的那一次用到，之後整包帶進內網即可。
+  ═══════════════════════════════════════════════════════════════════
+-->
+
+<link rel="stylesheet" href="./vendor/katex/katex.min.css">
+<link rel="stylesheet" href="./vendor/milkdown/milkdown.css">
+<link rel="stylesheet" href="./css/base.css">
+<link rel="stylesheet" href="./css/theme.css">
+<link rel="stylesheet" href="./css/viewer.css">
+<link rel="stylesheet" href="./css/editor.css">
+
+<script type="importmap">
+{
+  "imports": {
+    "milkdown":            "./vendor/milkdown/milkdown.mjs",
+    "turndown":            "./vendor/turndown.js",
+    "turndown-plugin-gfm": "./vendor/turndown-plugin-gfm.js",
+    "markdown-it":         "./vendor/markdown-it.mjs",
+    "dompurify":           "./vendor/dompurify.js",
+    "katex":               "./vendor/katex/katex.mjs",
+    "katex/auto-render":   "./vendor/katex/contrib/auto-render.mjs",
+    "katex/copy-tex":      "./vendor/katex/contrib/copy-tex.mjs",
+    "highlight":           "./vendor/highlight.js",
+    "mermaid":             "./vendor/mermaid.mjs"
+  }
+}
+</script>
+</head>
+
+<body>
+
+<!-- 工具列：選資料夾、存檔、切換模式 -->
+<header id="toolbar" data-module="ui/toolbar.js"></header>
+
+<div id="layout">
+  <!-- 側邊：筆記清單 + 大綱 -->
+  <nav id="sidebar">
+    <div id="note-list"></div>
+    <div id="outline"></div>
+  </nav>
+
+  <!-- 側邊欄／工作區之間的可拖拉分界線（寬度調整由 ui/resizer.js 處理）-->
+  <div id="sidebar-resizer" title="拖曳調整側邊欄寬度"></div>
+
+  <main id="workspace">
+    <!-- 標題輸入框（Notion 風）：對應 YAML 的 title -->
+    <input id="note-title" name="note-title" autocomplete="off" class="note-title" placeholder="無標題" spellcheck="false">
+
+    <!-- 標籤欄（可編輯）：對應 YAML 的 tags。版面順序：標題 → 標籤 → 正文 -->
+    <div id="props-panel"></div>
+
+    <!--
+      即時預覽編輯區（A1 區塊級）：整份文件是一塊塊渲染態 DOM，
+      點某塊 -> 該塊變原始碼 textarea，離開 -> 重新渲染。
+    -->
+    <article id="viewer" class="live-editor"></article>
+
+    <!-- 心智圖畫布（Ctrl+M 切換）。存成獨立 .canvas JSON，與 .md 分開。 -->
+    <section id="canvas" hidden></section>
+  </main>
+</div>
+
+<!--
+  mermaid 用傳統 <script> 載入，不走 import。原因：mermaid 的自足版是
+  esbuild 打包的 IIFE，最後一行 globalThis["mermaid"] = globalThis.__esbuild_esm_mermaid_nm...
+  讀的是「頂層 var 掛到 globalThis」這個「傳統 script」才有的行為。
+  若用 import（module 作用域），頂層 var 不掛 globalThis，那行會讀到 undefined 而崩。
+  傳統 script 一定先於下面的 module script 執行，所以 module 裡再用 shim 取用即可。
+-->
+<script src="./vendor/mermaid.min.js"></script>
+<script type="module" src="./js/main.js"></script>
+
+<!--
+  ═══════════════════════════════════════════════════════════════════
+  兩個一定會踩到的地雷，先寫在這裡：
+
+  1. 不能用 file:// 直接開這個檔案。
+     ES Modules 走 CORS，file:// 會被瀏覽器擋掉，主控台會噴
+     "Cross origin requests are only supported for protocol schemes: http..."
+     跑 start.bat 用 http://localhost 開。
+
+  2. 必須是 http://localhost 或 https，不能是內網 IP。
+     File System Access API 要求 secure context：
+       https://...                ✅
+       http://localhost           ✅
+       http://127.0.0.1           ✅
+       http://192.168.x.x:8765    ❌ window.showDirectoryPicker 直接 undefined
+     另外 FSA 是 Chromium 限定（Chrome / Edge 可，Firefox / Safari 不可）。
+  ═══════════════════════════════════════════════════════════════════
+-->
+
+</body>
+</html>

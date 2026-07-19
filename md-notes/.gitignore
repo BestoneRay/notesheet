@@ -1,0 +1,12 @@
+# 備份檔由 js/core/storage/writer.js 產生，只增不刪，不進版控
+.trash/*
+!.trash/.gitkeep
+
+# vendor/ 是 tools/vendor.py 的產物。
+# 但這個專案要帶進「連不到 CDN 的內網」，所以刻意「不」忽略它 ——
+# clone 下來就能跑，不需要在內網重新抓套件。
+# 若你的團隊改成在有網路的機器上建置，再把下一行取消註解。
+# vendor/
+
+.DS_Store
+Thumbs.db

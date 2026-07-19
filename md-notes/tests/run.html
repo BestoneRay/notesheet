@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>測試</title>
+<!--
+  ═══════════════════════════════════════════════════════════════════
+  瀏覽器內測試 runner。零 build step，不引入任何測試框架。
+
+  跑法：http://localhost:8765/tests/run.html
+
+  為什麼不用 Vitest / Jest：它們都需要 Node + build step。
+  這個專案的規則是「不能有 build step」，手寫 assert.js 就夠這個規模。
+
+  狀態：未實作（骨架）
+  ═══════════════════════════════════════════════════════════════════
+-->
+<script type="importmap">
+{
+  "imports": {
+    "turndown":            "../vendor/turndown.js",
+    "turndown-plugin-gfm": "../vendor/turndown-plugin-gfm.js",
+    "markdown-it":         "../vendor/markdown-it.mjs",
+    "dompurify":           "../vendor/dompurify.js",
+    "katex":               "../vendor/katex/katex.mjs",
+    "highlight":           "../vendor/highlight.js"
+  }
+}
+</script>
+</head>
+<body>
+<h1>測試</h1>
+<div id="results">尚無測試。見 tests/fixtures/README.md 取得 fixture 的方式。</div>
+
+<!-- 每新增一支測試就在這裡加一行 -->
+<script type="module" src="./clipboard/html-to-md.test.js"></script>
+</body>
+</html>

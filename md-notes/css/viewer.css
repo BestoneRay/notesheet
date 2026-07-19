@@ -1,0 +1,158 @@
+/* css/viewer.css — 區塊即時預覽的排版：區塊、原始碼態、各內容類型。 */
+
+.live-editor .block {
+  position: relative;
+  border-radius: 6px;
+  padding: 2px 6px;
+  margin: 2px -6px;
+  cursor: text;
+}
+.live-editor .block:hover { background: var(--surface-hover); }
+.live-editor .block-empty { min-height: 1.2em; }
+
+/* 作用中區塊：原始碼 textarea */
+.block-editor {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.7;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--code-bg);
+  color: var(--ink);
+  resize: none;
+  overflow: hidden;
+  outline: none;
+}
+
+/* Markdown 內容排版 */
+#viewer h1 { font-size: 1.9em; font-weight: 650; margin: .6em 0 .3em; }
+#viewer h2 { font-size: 1.5em; font-weight: 620; margin: .6em 0 .3em; border-bottom: 1px solid var(--line); padding-bottom: .2em; }
+#viewer h3 { font-size: 1.25em; font-weight: 600; }
+#viewer h4 { font-size: 1.08em; font-weight: 600; }
+#viewer p { margin: .4em 0; }
+#viewer a { color: var(--accent); text-decoration: none; }
+#viewer a:hover { text-decoration: underline; }
+#viewer blockquote {
+  border-left: 3px solid var(--accent-soft);
+  margin: .5em 0; padding: .2em 1em; color: var(--dim);
+}
+#viewer ul, #viewer ol { padding-left: 1.5em; margin: .4em 0; }
+#viewer hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
+
+/* 表格 */
+#viewer table { border-collapse: collapse; margin: .6em 0; font-size: .95em; }
+#viewer th, #viewer td { border: 1px solid var(--line); padding: 6px 12px; }
+#viewer th { background: var(--surface-hover); font-weight: 600; }
+
+/* 程式碼 */
+#viewer code {
+  font-family: var(--font-mono); font-size: .9em;
+  background: var(--code-bg); padding: .1em .35em; border-radius: 4px;
+}
+#viewer pre {
+  background: var(--code-bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 12px 14px; overflow-x: auto; margin: .6em 0;
+}
+#viewer pre code { background: none; padding: 0; }
+
+/* 公式 */
+#viewer .katex-display { margin: .6em 0; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+
+/* mermaid */
+.block-mermaid { display: flex; justify-content: center; padding: 12px 0; }
+.block-mermaid svg { max-width: 100%; height: auto; }
+.mermaid-loading { color: var(--dim); font-size: 13px; }
+
+/* SVG 直接嵌入 */
+#viewer svg { max-width: 100%; }
+
+/* 錯誤框（mermaid 語法錯等） */
+.block-error {
+  color: var(--error); background: var(--code-bg);
+  border: 1px solid var(--error); border-radius: 6px;
+  padding: 8px 12px; font-family: var(--font-mono); font-size: 13px;
+}
+
+/* ── 標題輸入框（Notion 風）── */
+.note-title {
+  display: block;
+  width: 100%;
+  max-width: 860px;
+  margin: 24px auto 0;
+  padding: 0 48px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 2.1em;
+  font-weight: 700;
+  outline: none;
+}
+.note-title::placeholder { color: var(--line); }
+
+/* ── frontmatter 屬性面板（Obsidian 風）── */
+.block-frontmatter { cursor: default; }
+.block-frontmatter:hover { background: transparent; }
+.props {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  margin: 8px 0 16px;
+}
+.props > summary {
+  cursor: pointer; padding: 8px 12px; font-size: 13px; color: var(--dim);
+  user-select: none;
+}
+.props-body { padding: 4px 12px 12px; }
+.prop-row { display: flex; gap: 12px; padding: 4px 0; align-items: baseline; }
+.prop-key { flex: 0 0 96px; color: var(--dim); font-size: 13px; }
+.prop-vals { flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.prop-val { font-size: 14px; }
+.prop-tag {
+  background: var(--accent-soft); color: var(--accent);
+  padding: 2px 10px; border-radius: 12px; font-size: 12.5px;
+}
+.prop-empty { color: var(--dim); font-size: 13px; }
+
+/* ── 標籤面板（可編輯）── */
+.props-panel { max-width: 860px; margin: 4px auto 8px; padding: 0 48px; }
+.tags-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.tags-label { color: var(--dim); font-size: 13px; margin-right: 4px; }
+.tag-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: var(--accent-soft); color: var(--accent);
+  padding: 2px 4px 2px 10px; border-radius: 12px; font-size: 12.5px;
+}
+.tag-del {
+  border: 0; background: transparent; color: var(--accent);
+  cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; opacity: .6;
+}
+.tag-del:hover { opacity: 1; }
+.tag-input {
+  border: 0; background: transparent; color: var(--ink);
+  font: inherit; font-size: 13px; outline: none; min-width: 160px; flex: 1;
+}
+.tag-input::placeholder { color: var(--line); }
+
+/* ── 空文件提示（點此開始輸入）── */
+.block-placeholder {
+  color: var(--dim);
+  cursor: text;
+  min-height: 1.6em;
+}
+.block-placeholder::before {
+  content: attr(data-placeholder);
+  color: var(--line);
+}
+.block-placeholder br { display: none; }
+
+/* 正文容器：留最小高度，讓空白處可點擊進入編輯 */
+.live-editor {
+  min-height: 60vh;
+  cursor: text;
+}
+
+/* 三區分隔：標題 / 標籤 / 正文之間留白，視覺上分開但不加硬線 */
+#props-panel { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 4px; }
