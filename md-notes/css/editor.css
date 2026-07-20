@@ -94,3 +94,21 @@
 
 /* 讓 Milkdown 內建表格的儲存格更好點（加大最小寬度）*/
 .ProseMirror table td, .ProseMirror table th { min-width: 56px; }
+
+/* ── 表格右鍵選單（table-ui.js）──
+   用時才出現、任何互動就消失；不常駐、不追蹤選取，避免與內建把手打架/閃爍。 */
+.table-menu {
+  position: fixed; z-index: 1200;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.16);
+  padding: 4px; min-width: 172px; font-size: 13px;
+  user-select: none;
+}
+.table-menu-item {
+  padding: 7px 12px; border-radius: 6px; cursor: pointer;
+  white-space: nowrap;
+}
+.table-menu-item:hover { background: var(--surface-hover); }
+.table-menu-item.danger { color: var(--error, #b3352c); }
+.table-menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }

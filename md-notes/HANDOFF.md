@@ -44,14 +44,15 @@
 - `js/editor/frontmatter.js` — YAML frontmatter 解析/生成。
 - `js/editor/milkdown-editor.js` — **新的編輯器核心**，包 Milkdown Crepe，接回 state/存檔。
 - `js/ui/**` — sidebar(筆記清單)、outline(大綱)、title-bar(標題框)、props-panel(標籤欄可增刪)、toolbar、tooltip、shortcuts。
-- `js/canvas/canvas.js` — 心智圖（自由拖拉節點，存獨立 `.canvas` JSON）。
+- `js/canvas/canvas.js` — 心智圖（自由拖拉節點、連線、節點形狀/縮放、節點內 Markdown）。**已解耦成獨立 `.canvas` 文件**，在左側清單獨立顯示、可開啟 AI 產生的 canvas。
 - `js/core/storage/images.js` — 貼圖存成 `images/` 獨立檔（非 base64）。
 
 ### 已無人使用但保留的檔案（別刪，當備份）
 - `js/editor/live-editor.js`、`js/render/block-render.js`、`js/editor/blocks.js` — 舊的自製編輯核心，已被 Milkdown 取代但留檔。
+- `js/editor/heading-fold.js`、`js/editor/table-tools.js` — 標題收合／自訂表格工具列，因造成閃爍已從 `main.js` 移除 import 停用，依禁刪原則留檔（詳見第七節）。
 
 ### vendor（全部離線）
-turndown, turndown-plugin-gfm, markdown-it, dompurify, katex, highlight, mermaid, **milkdown**。約 5.6MB。
+turndown, turndown-plugin-gfm, markdown-it, dompurify, katex, highlight, mermaid, **milkdown**, **marked**（canvas 節點內 Markdown 渲染）, **html-to-image**（截圖成 PNG）。約 5.7MB。
 - `tools/vendor.py` 可重抓大部分函式庫。
 - mermaid 用自足 IIFE 版（`mermaid.min.js`），由 index.html 傳統 `<script>` 先載入掛 globalThis。
 
@@ -96,18 +97,44 @@ turndown, turndown-plugin-gfm, markdown-it, dompurify, katex, highlight, mermaid
 
 ## 七、進行到哪 + 下一步（接手重點）
 
-### 剛完成、等使用者驗證中
-1. **一鍵啟動 `啟動筆記.py`** — 剛做好，等使用者確認雙擊能開。
-2. **mermaid 卡在「圖表渲染中…」的修正** — 根因：mermaid.render 需要目標暫掛真實 DOM 量測尺寸，但 Milkdown 的 renderPreview 容器當下沒進 DOM → Promise 永不完成。修法：用已掛 `document.body` 的隱藏 sandbox 容器當 `mermaid.render` 的第三參數。Node 驗證「不卡住」通過，等使用者瀏覽器確認。
+> 最後更新：2026-07-19（本段涵蓋最近多批對話的成果；舊的 16 點清單多已完成，改列現況）
 
-### 使用者的 16 點回饋清單（原本分三批）
-**注意**：換 Milkdown 後，清單裡有些功能（尤其表格 Excel 式編輯）**Milkdown 可能已內建**，接手時要先確認哪些還需要做、哪些引擎已提供。
+### 已完成並交付（多數待/已在使用者瀏覽器驗證）
 
-- **第一批（真 bug，換 Milkdown 前做的，需在新編輯器重新驗證）**：#3 YAML標籤編輯、#4 貼圖、#8 SVG、#9 矩陣公式、#14 切換原始碼。
-- **第二批（中型，待做）**：#1 資料夾增刪、#2 每 10 分自動存檔、#6 記住上次編輯位置、#7+#11 表格 Excel 式編輯（**Milkdown 內建了，待確認**）、#16 分界線可拖拉、#13 按鈕圖示化。
-- **第三批（大型，待做）**：#12 全文截圖成圖片、#15 功能目錄（幫新手上手，**使用者想靠這個自己看怎麼用心智圖**）、#10 工具列擴充、Excel/Obsidian 功能移植（使用者要 AI 多想值得移入的功能）。
-- **#5 心智圖**：使用者說先不做，等 #15 功能目錄做完他自己看。目前設計：進畫布後雙擊空白生節點、拖節點、拖右側圓點連線、滾輪縮放。
-- **SVG 手寫渲染**：使用者原本堅持要（但同意先修 mermaid）。之後做時建議用 ` ```svg ` 程式碼區塊 + renderPreview（沿用 mermaid 的做法），不要對抗 ProseMirror。
+**編輯器與工具列**
+- 智慧貼上救回公式/表格（專案核心）、YAML 標籤編輯、貼圖存 `images/`、矩陣等複雜 LaTeX、mermaid/SVG 用 ` ```code ` + renderPreview 渲染、切換整篇原始碼（Ctrl+E）、每 10 分自動存檔、記住上次開啟文件、分界線可拖拉。
+- 工具列 8 顆按鈕改成**內嵌 SVG 圖示**（`toolbar.js` 的 `ICONS{}`，用 currentColor 跟主題，hover 顯示名稱/快捷鍵 tooltip）。
+
+**截圖成圖片**（`note:screenshot`，用 `vendor/html-to-image.js`）
+- 只截**內容本體**（內層 `.ProseMirror`、去外框）、且截**整篇**（暫時解除高度/捲動限制，toPng 用 scrollWidth/Height），四周留白一致。
+
+**心智圖畫布（canvas）— 已從筆記解耦成獨立文件**
+- `.canvas` 是**獨立文件**，顯示在左側清單（◈ 圖示），點一下即開；也能開啟別處（AI）產生的 Obsidian 格式 `.canvas`（`setData` 相容，已驗證）。
+- 新增畫布：工具列「心智圖」/ 左側「＋畫布」/ 資料夾「⋯→新增畫布」。
+- 節點：左上「◇」切換形狀（方/圓角/橢圓/菱形）、右下角拖曳縮放、節點內文字支援 **Markdown**（`vendor/marked.umd.js`，非編輯時渲染、點進去顯示原始碼）。
+- 開檔依副檔名路由（`openDocument`）：`.md`→編輯器、`.canvas`→畫布；存檔各自路由；切換前先 `flushCanvasSave` 防快速切換覆蓋錯檔。
+
+**側邊欄**
+- 資料夾/筆記增刪改、軟刪除到 `.trash`、複選刪除（Ctrl+點選+Delete）。
+- **拖曳排序**：同一層內拖曳可自訂順序，存 localStorage（key `md-notes:treeOrder`），**不動 `.md`**。
+
+**備份**：刪除與存檔覆蓋前的舊版都在 vault 的 `.trash`（點開頭隱藏資料夾；Windows「檢視→隱藏項目」/ Mac ⌘⇧. 顯示）。
+
+### ⚠️ 已知問題 / 待處理（接手重點）
+
+1. **表格已做成 Excel 式（2026-07-20，待瀏覽器驗證）**：使用者取消前批「先不管」，要求做成像 Excel。做法＝在現有 Milkdown/prosemirror-tables 引擎上補 UI（**沒有重建 vendor、沒有再疊會閃爍的浮動工具列**）：
+   - `js/editor/table-commands.js`：自己對活的 View 下交易做增/刪列欄、刪表格、清空、欄位對齊、移動游標（Enter/Tab 到底自動加列）。座標計算純函數已 Node 測 18/18。**沒 import 打包檔**（它無 DOM 會崩）。
+   - `js/editor/table-ui.js`：**右鍵選單**（增刪列欄/對齊/清空/刪表格）＋**Enter/Tab 鍵盤**＋**Excel/TSV 貼上**（表格外貼→補成矩形的乾淨 Markdown；表格內貼→引擎填格）。★選單「用時才出現、任何互動就消失」，鍵盤只在「表格內文字游標」capture 攔截且 `e.isComposing` 放行（保護中文 IME）——避開前兩次踩雷（追蹤選取的浮動工具列 vs 注入 DOM+observer）。
+   - `milkdown-editor.js` 加 `withView/insertMarkdown/runTableCommand`，`tableUI.init({run,query})` 只掛一次。
+   - ⚠️ 引擎層「Shift 拖曳/點選框選、調欄寬、Delete 清空選取」本就有（prosemirror-tables 的 tableEditing），我們沒動它，靠瀏覽器確認仍運作。
+   - ⚠️ **交易/UI 只能在真實瀏覽器驗**（jsdom 無法完整跑 Milkdown）。若某個增/刪列欄壞了，回報操作 + Console 紅字。仍不要再疊浮動工具列（`table-tools.js` 保留為孤立檔未載入）。
+2. **標題收合（Obsidian 式）— 已停用**：上批用「注入折疊三角形 DOM + MutationObserver」做，但 ProseMirror 會刷掉外來 DOM、observer 又補回 →「加了刪、刪了加」無限迴圈 → 編輯器狂閃、連帶讓截圖失敗（抓到變動中畫面）。**已從 main.js 移除 import 停用**。若還要做，**必須改成正規 ProseMirror plugin**（widget decoration 畫折疊鈕 + decoration 隱藏折疊範圍），**絕不可再用注入 DOM 法**，且是獨立較大工作、只能瀏覽器驗。
+3. **兩個孤立檔（依「禁刪」原則保留，未載入）**：`js/editor/heading-fold.js`、`js/editor/table-tools.js` — 上批做的兩功能，已從 `main.js` 移除 import（runtime 不執行＝停用），但依使用者禁刪原則**未實體刪除**。要完全刪除需另外走刪除確認流程。
+
+### 其他待辦
+- 更完整的新手上手 / 功能目錄（使用者想靠這個自己學，尤其心智圖）。目前「說明」面板（`help.js`）已涵蓋各功能。
+- 工具列擴充、Excel/Obsidian 值得移入的功能（使用者要 AI 多想）。
+- SVG 手寫渲染若要再加，沿用 ` ```svg ` + renderPreview 的做法，不要對抗 ProseMirror。
 
 ---
 

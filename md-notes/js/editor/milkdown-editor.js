@@ -15,6 +15,8 @@
 import { Crepe, listener, listenerCtx, editorViewCtx, parserCtx } from "milkdown";
 import bus from "../core/bus.js";
 import state from "../core/state.js";
+import * as tableCmd from "./table-commands.js";
+import tableUI from "./table-ui.js";
 
 let crepe = null;
 let root = null;
@@ -23,6 +25,56 @@ let imageResolver = null;    // 由 main 注入：把 .md 圖片路徑解析成�
 
 // main 於啟動時注入圖片來源解析器（讀本機圖檔 → blob URL）。晚綁定：設定前後皆安全。
 export function setImageResolver(fn) { imageResolver = fn; }
+
+// ── 表格：把指令跑在「活的 ProseMirror View」上 ─────────────
+// withView：同步取得目前 View 執行 fn 並回傳其結果（Milkdown 的 action 是同步的）。
+// 讀取的是模組層級的 crepe，換筆記重建編輯器後仍指向最新的 View。
+function withView(fn) {
+  if (!crepe) return undefined;
+  let result;
+  crepe.editor.action((ctx) => { result = fn(ctx.get(editorViewCtx), ctx); });
+  return result;
+}
+
+// 把一段 Markdown（目前只用於表格）解析成節點插到游標處；失敗退回併入 state 重載。
+function insertMarkdown(md) {
+  if (!crepe || !md) return;
+  try {
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const parser = ctx.get(parserCtx);
+      const doc = parser(md);
+      const node = doc && doc.firstChild;
+      if (!node) throw new Error("Markdown 解析失敗");
+      const { state: pmState, dispatch } = view;
+      dispatch(pmState.tr.replaceSelectionWith(node, false));
+    });
+  } catch (err) {
+    const cur = state.getMarkdown();
+    state.setMarkdown(cur ? cur + "\n\n" + md : md, "insert");
+  }
+}
+
+const DEFAULT_TABLE_MD = "| 欄 1 | 欄 2 | 欄 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
+
+// table-ui 透過 run() 觸發指令。除了插入 Markdown 表格，其餘都跑在活的 View 上。
+const TABLE_RUNNERS = {
+  insertRow: (v, a) => tableCmd.insertRow(v, a && a.dir, a && a.pos),
+  insertColumn: (v, a) => tableCmd.insertColumn(v, a && a.dir, a && a.pos),
+  deleteRow: (v, a) => tableCmd.deleteRow(v, a && a.pos),
+  deleteColumn: (v, a) => tableCmd.deleteColumn(v, a && a.pos),
+  deleteTable: (v, a) => tableCmd.deleteTable(v, a && a.pos),
+  align: (v, a) => tableCmd.setColumnAlignment(v, a && a.align, a && a.pos),
+  clearCells: (v) => tableCmd.clearCells(v),
+  moveCell: (v, a) => tableCmd.moveCell(v, a && a.dir),
+};
+
+function runTableCommand(name, arg) {
+  if (name === "insertTableMarkdown") { insertMarkdown(arg && arg.md); return; }
+  const fn = TABLE_RUNNERS[name];
+  if (!fn) return;
+  withView((v) => fn(v, arg));
+}
 
 // frontmatter 由 props-panel/title-bar 專屬管理，不進 Milkdown 正文。
 // 拆出 frontmatter 與正文：Milkdown 只吃正文。
@@ -183,25 +235,11 @@ export async function init(container) {
   // 開檔 -> 重建
   bus.on("note:opened", () => { loadFromState(); });
 
-  // 插入表格：用 parser 把 Markdown 表格轉成節點插到游標處；失敗才退回 Markdown 重載。
-  bus.on("editor:insert-table", () => {
-    if (!crepe) return;
-    const md = "| 欄 1 | 欄 2 | 欄 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
-    try {
-      crepe.editor.action((ctx) => {
-        const view = ctx.get(editorViewCtx);
-        const parser = ctx.get(parserCtx);
-        const doc = parser(md);
-        const node = doc && doc.firstChild;
-        if (!node) throw new Error("表格解析失敗");
-        const { state: pmState, dispatch } = view;
-        dispatch(pmState.tr.replaceSelectionWith(node, false));
-      });
-    } catch (err) {
-      const cur = state.getMarkdown();
-      state.setMarkdown(cur ? cur + "\n\n" + md : md, "insert");
-    }
-  });
+  // 插入表格（工具列「表格」按鈕）：插入預設空表格。
+  bus.on("editor:insert-table", () => insertMarkdown(DEFAULT_TABLE_MD));
+
+  // 表格 Excel 式操作介面（右鍵選單／鍵盤／貼上）。只掛一次 DOM 監聽。
+  tableUI.init({ run: runTableCommand, query: withView });
 
   // 圖片存好後 -> 在編輯器插入 Markdown 圖片語法
   bus.on("images:inserted", ({ links }) => {
