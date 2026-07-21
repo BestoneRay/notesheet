@@ -57,6 +57,38 @@ function parseHTMLTable(html) {
   }
 }
 
+// 判斷剪貼簿 HTML 是不是「essentially 只有一個表格」（從 Excel/Sheets 複製純表格區域的情況）。
+// 是 → 回傳該表格的二維陣列；否（0 或 ≥2 個表格，或表格以外還有文字/圖片/其他區塊）→ 回傳 null。
+// 回傳 null 代表「本處別接手」，讓 Milkdown 原生貼上完整處理整份內容，絕不丟資料。
+function htmlOnlyTableGrid(html) {
+  let doc;
+  try {
+    doc = new DOMParser().parseFromString(html, "text/html");
+  } catch (e) {
+    return null;
+  }
+  if (!doc || !doc.body) return null;
+
+  // 剛好一個表格才可能是「純表格貼上」。≥2 個表格若接手只會取到第一個 → 會漏，故放行。
+  const tables = doc.body.querySelectorAll("table");
+  if (tables.length !== 1) return null;
+
+  // 複製一份 body，移掉表格與「不算內容的雜訊節點」，看還有沒有真正的東西殘留。
+  const probe = doc.body.cloneNode(true);
+  probe
+    .querySelectorAll("table, style, script, meta, link, title, colgroup, col")
+    .forEach((el) => el.remove());
+
+  // 表格以外若還有非空白文字，或圖片/分隔線/標題/清單/引用/程式碼等有意義的區塊 → 就不是純表格。
+  const leftoverText = (probe.textContent || "").replace(/\u00a0/g, " ").trim();
+  const leftoverEl = probe.querySelector(
+    "img, hr, pre, blockquote, h1, h2, h3, h4, h5, h6, ul, ol"
+  );
+  if (leftoverText || leftoverEl) return null;
+
+  return parseHTMLTable(html);
+}
+
 export function init({ run, query }) {
   const viewer = document.getElementById("viewer");
   if (!viewer) return;
@@ -156,15 +188,22 @@ export function init({ run, query }) {
     const html = cd.getData("text/html") || "";
     const plain = cd.getData("text/plain") || "";
 
+    // ★ 只有「整份剪貼簿內容『就是』一個表格」時，本處才接手轉成乾淨 Markdown 表格。
+    //   若表格只是混在文字/程式碼/其他區塊之間（例如從 AI 或文件複製一整段含表格的內容），
+    //   一律放行給 Milkdown 原生貼上處理整份內容 —— 否則會把表格以外的東西全部丟掉，
+    //   這正是「貼上後只剩表格、其他都不見」的根因。
     let grid = null;
     if (/<table[\s>]/i.test(html)) {
-      grid = parseHTMLTable(html);                        // Excel/Sheets 複製一定帶 HTML <table>
+      grid = htmlOnlyTableGrid(html);                     // 純單一表格才回傳 grid；混排內容回傳 null → 放行
     } else {
-      // 純文字路徑較保守：要「≥2 列且有 tab」才當表格，避免把含 tab 的一般文字誤判。
+      // 純文字路徑：要求「整份看起來都是格子」——≥2 列，且每個非空列都含 tab（≥2 欄）。
+      // 只要夾了任何一行不含 tab 的一般文字，就不當表格，避免丟掉其餘內容。
       const tsv = parseTSV(plain);
-      if (tsv.length >= 2 && tsv.some((r) => r.length >= 2)) grid = tsv;
+      const nonEmpty = tsv.filter((r) => r.length && r.some((c) => c !== ""));
+      const allTabular = nonEmpty.length >= 2 && nonEmpty.every((r) => r.length >= 2);
+      if (allTabular) grid = tsv;
     }
-    if (!grid || !grid.length) return;                   // 非表格 → 走正常貼上（公式等不受影響）
+    if (!grid || !grid.length) return;                   // 非「純表格」→ 走正常貼上（文字/公式/混排內容原封交給 Milkdown）
 
     // 單一儲存格（1×1）→ 當成一般文字貼上，別包成表格。
     const rows = grid.length;
