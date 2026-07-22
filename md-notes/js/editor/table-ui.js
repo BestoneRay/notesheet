@@ -89,6 +89,28 @@ function htmlOnlyTableGrid(html) {
   return parseHTMLTable(html);
 }
 
+/**
+ * 從剪貼簿的兩種格式判斷「整份內容是不是一個表格」，是就回傳格線，否則回 null。
+ *
+ *   ★ 抽成具名匯出（BUG-010）：貼上的處理已統一由 milkdown-editor 的
+ *     handlePaste 走 ProseMirror 官方管線，這裡只負責「判斷 + 給格線」，
+ *     不再自己掛 DOM 監聽、不再自己決定要不要攔截。
+ *   判斷規則與原本完全一致（BUG-001 修正後的版本），一行未改。
+ */
+export function detectTableGrid(plain, html) {
+  const h = String(html || "");
+  const p = String(plain || "");
+
+  if (/<table[\s>]/i.test(h)) {
+    return htmlOnlyTableGrid(h);        // 純單一表格才回傳格線；混排內容回 null
+  }
+  // 純文字路徑：要求「整份看起來都是格子」——≥2 列，且每個非空列都含 tab（≥2 欄）。
+  const tsv = parseTSV(p);
+  const nonEmpty = tsv.filter((r) => r.length && r.some((c) => c !== ""));
+  const allTabular = nonEmpty.length >= 2 && nonEmpty.every((r) => r.length >= 2);
+  return allTabular ? tsv : null;
+}
+
 export function init({ run, query }) {
   const viewer = document.getElementById("viewer");
   if (!viewer) return;
@@ -177,47 +199,11 @@ export function init({ run, query }) {
     }
   }, true); // capture：搶在 ProseMirror 的 keymap 之前
 
-  // ── 貼上：Excel/Sheets/CSV 一整片 → 補齊的乾淨 Markdown 表格 ──
-  viewer.addEventListener("paste", (e) => {
-    const cd = e.clipboardData;
-    if (!cd) return;
-    // 有圖片檔 → 交給貼圖處理器（mode-switch），本處放行。
-    if (cd.files && cd.files.length) return;
-    if (cd.items && Array.from(cd.items).some((it) => it.kind === "file")) return;
+  // ── 貼上 ──
+  //   ★ BUG-010：原本這裡有一個 DOM 貼上攔截器，已移除。
+  //   貼上改由 milkdown-editor 的 handlePaste（ProseMirror 官方管線）統一處理，
+  //   順序寫在 paste-router.js，本檔只透過 detectTableGrid() 提供判斷。
 
-    const html = cd.getData("text/html") || "";
-    const plain = cd.getData("text/plain") || "";
-
-    // ★ 只有「整份剪貼簿內容『就是』一個表格」時，本處才接手轉成乾淨 Markdown 表格。
-    //   若表格只是混在文字/程式碼/其他區塊之間（例如從 AI 或文件複製一整段含表格的內容），
-    //   一律放行給 Milkdown 原生貼上處理整份內容 —— 否則會把表格以外的東西全部丟掉，
-    //   這正是「貼上後只剩表格、其他都不見」的根因。
-    let grid = null;
-    if (/<table[\s>]/i.test(html)) {
-      grid = htmlOnlyTableGrid(html);                     // 純單一表格才回傳 grid；混排內容回傳 null → 放行
-    } else {
-      // 純文字路徑：要求「整份看起來都是格子」——≥2 列，且每個非空列都含 tab（≥2 欄）。
-      // 只要夾了任何一行不含 tab 的一般文字，就不當表格，避免丟掉其餘內容。
-      const tsv = parseTSV(plain);
-      const nonEmpty = tsv.filter((r) => r.length && r.some((c) => c !== ""));
-      const allTabular = nonEmpty.length >= 2 && nonEmpty.every((r) => r.length >= 2);
-      if (allTabular) grid = tsv;
-    }
-    if (!grid || !grid.length) return;                   // 非「純表格」→ 走正常貼上（文字/公式/混排內容原封交給 Milkdown）
-
-    // 單一儲存格（1×1）→ 當成一般文字貼上，別包成表格。
-    const rows = grid.length;
-    const cols = grid.reduce((m, r) => Math.max(m, r.length), 0);
-    if (rows < 2 && cols < 2) return;
-
-    // 游標已在表格內 → 交給引擎「填格」（它會補齊欄數），本處放行避免表中插表。
-    const inTable = query((v) => isInTable(v.state));
-    if (inTable) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-    run("insertTableMarkdown", { md: gridToMarkdown(grid) });
-  }, true); // capture：搶在 ProseMirror 貼上之前
 }
 
 export default { init };

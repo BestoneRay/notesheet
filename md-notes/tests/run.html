@@ -35,5 +35,15 @@
 <!-- 每新增一支測試就在這裡加一行 -->
 <script type="module" src="./clipboard/html-to-md.test.js"></script>
 <script type="module" src="./editor/table-commands.test.js"></script>
+
+<!-- ★ 回歸測試：每一則對應 docs/50_錯題本.md 的一個 BUG 編號。
+     改任何程式「之前」與「之後」都要跑，全綠才算沒有把舊 bug 弄回來。 -->
+<script type="module" src="./regression/save-guard.test.js"></script>
+<script type="module" src="./regression/paste-table.test.js"></script>
+<script type="module" src="./regression/paste-source.test.js"></script>
+<script type="module" src="./regression/preview-lang.test.js"></script>
+<script type="module" src="./regression/paste-router.test.js"></script>
+<script type="module" src="./regression/table-fill.test.js"></script>
+<script type="module" src="./regression/table-row-type.test.js"></script>
 </body>
 </html>

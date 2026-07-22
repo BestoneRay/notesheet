@@ -16,7 +16,11 @@ import { Crepe, listener, listenerCtx, editorViewCtx, parserCtx } from "milkdown
 import bus from "../core/bus.js";
 import state from "../core/state.js";
 import * as tableCmd from "./table-commands.js";
-import tableUI from "./table-ui.js";
+import { toMarkdownForPaste } from "./paste-source.js";
+import { decidePasteAction } from "./paste-router.js";
+import tableUI, { detectTableGrid } from "./table-ui.js";
+import { extractImages } from "../core/storage/images.js";
+import { detectPreviewKind, needsXmlParsing } from "./preview-lang.js";
 
 let crepe = null;
 let root = null;
@@ -56,6 +60,31 @@ function insertMarkdown(md) {
 }
 
 const DEFAULT_TABLE_MD = "| 欄 1 | 欄 2 | 欄 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
+
+// ★ BUG-003：貼上整段 Markdown 用的。與上面的 insertMarkdown 差別是
+//   「插入全部區塊」而非只插第一個 —— 貼上通常是好幾段文字＋程式碼＋表格。
+//   用 replaceWith(from, to, Fragment) 一次換掉選取範圍，游標位置由 ProseMirror 處理。
+//   任何失敗都回傳 false，讓呼叫端放行給原本的貼上流程，絕不吃掉內容。
+function insertMarkdownBlocks(md) {
+  if (!crepe || !md) return false;
+  let done = false;
+  try {
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const parser = ctx.get(parserCtx);
+      const doc = parser(md);
+      if (!doc || !doc.content || doc.content.childCount === 0) return;
+      const { state: pmState, dispatch } = view;
+      const { from, to } = pmState.selection;
+      dispatch(pmState.tr.replaceWith(from, to, doc.content).scrollIntoView());
+      done = true;
+    });
+  } catch (err) {
+    console.warn("[md-notes] Markdown 貼上失敗，改用原本的貼上流程：", err);
+    return false;
+  }
+  return done;
+}
 
 // table-ui 透過 run() 觸發指令。除了插入 Markdown 表格，其餘都跑在活的 View 上。
 const TABLE_RUNNERS = {
@@ -114,11 +143,14 @@ async function createEditor(body) {
         //   preview 面板是把節點『序列化成 HTML 字串』快照掉的，事後改原節點不會反映，
         //   這正是一直卡在「圖表渲染中…」的真正原因。
         renderPreview: (language, content, setPreview) => {
-          const lang = (language || "").toLowerCase();
           const code = (content || "").trim();
           if (!code) return null;
 
-          if (lang === "mermaid") {
+          // ★ BUG-006：不再只認「標籤剛好等於 svg/mermaid」。標籤含糊或沒標時
+          //   改看內容特徵，避免 AI 標成 ```xml / ```html / 沒標就整個不渲染。
+          const kind = detectPreviewKind(language, code);
+
+          if (kind === "mermaid") {
             const holder = document.createElement("div");
             holder.className = "mermaid-preview";
             holder.textContent = "圖表渲染中…";
@@ -126,13 +158,8 @@ async function createEditor(body) {
             return holder;                               // 先顯示 placeholder
           }
 
-          if (lang === "svg") {
-            // SVG 是同步的：包一層容器直接回傳即可。Milkdown 的 preview 淨化器（uHe）會
-            // 再淨化一次；已實測 <svg>/<rect>/<circle>/<path>/<text> 存活、<script>/onload 被擋。
-            const holder = document.createElement("div");
-            holder.className = "svg-preview";
-            holder.innerHTML = code;
-            return holder;
+          if (kind === "svg") {
+            return buildSVGPreview(code);
           }
 
           return null; // 其他語言不預覽，維持正常程式碼區塊
@@ -159,6 +186,87 @@ async function createEditor(body) {
   }).use(listener);
 
   await crepe.create();
+
+  // ★ BUG-008：改用 ProseMirror 官方的 handlePaste，取代原本的 DOM 貼上攔截器。
+  //
+  //   為什麼換：DOM 攔截器有三個結構性弱點 ——
+  //     1. preventDefault() 是全有全無，沒處理到的內容直接蒸發（BUG-001 就是這樣）
+  //     2. 執行順序靠「事件階段＋註冊順序」，是隱性依賴（BUG-005 就是漏了捕獲階段）
+  //     3. 多個攔截器互相不知道對方存在
+  //   官方 API 解掉前兩個：回傳 false 就繼續正常流程（絕不吃掉內容），
+  //   而且呼叫時機由 ProseMirror 的貼上管線定義好，不存在「掛錯階段」這種錯。
+  //
+  //   順序仍然正確：table-ui（純表格）與 mode-switch（圖片）是掛在外層的
+  //   捕獲階段前置過濾，它們接手時會 stopPropagation()，ProseMirror 根本收不到，
+  //   所以不會走到這裡。兩者都放行時，才輪到這個 handlePaste。
+  //
+  //   ★ 每次開檔都會重建編輯器（createEditor），所以這裡要重掛一次。
+  applyPasteHandler();
+}
+
+// 把 handlePaste 掛到目前這個編輯器實例上。
+// 用 setProps 而非重建 vendor bundle：setProps 會與既有 props 合併，不影響 Milkdown 其他設定。
+function applyPasteHandler() {
+  try {
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      if (!view || typeof view.setProps !== "function") {
+        console.warn("[md-notes] 無法掛上 handlePaste（view.setProps 不存在）");
+        return;
+      }
+      view.setProps({ handlePaste: handleEditorPaste });
+    });
+  } catch (err) {
+    console.warn("[md-notes] 掛上 handlePaste 失敗：", err);
+  }
+}
+
+/**
+ * ProseMirror 的 handlePaste：回傳 true 代表「我處理掉了」，false／undefined 代表
+ * 「交回原本流程」。★ 任何一步不確定就回 false —— 這樣最壞情況是維持原本行為，
+ * 絕不會發生「攔下來卻沒貼進去」的內容遺失。
+ *
+ *   ★ BUG-010：圖片、表格、Markdown 三條路現在統一在這一個入口，
+ *     優先順序由 paste-router.js 的 decidePasteAction() 決定（有測試釘住）。
+ *     以前它們是三個各自掛的 DOM 監聽，順序靠事件階段與註冊次序，是隱性依賴。
+ */
+function handleEditorPaste(view, event) {
+  try {
+    const cd = event && event.clipboardData;
+    if (!cd) return false;
+
+    const plain = cd.getData("text/plain") || "";
+    const html = cd.getData("text/html") || "";
+    const fileCount = (cd.files && cd.files.length) || 0;
+    const hasFileItem = !!(cd.items && Array.from(cd.items).some((it) => it.kind === "file"));
+
+    // 需要 DOM／編輯器狀態才能算的，先算好再交給純判斷函式
+    const tableGrid = detectTableGrid(plain, html);
+    const inTable = !!withView((v) => tableCmd.isInTable(v.state));
+
+    switch (decidePasteAction({ fileCount, hasFileItem, plain, html, inTable, tableGrid })) {
+      case "image": {
+        const imgs = extractImages(cd);
+        if (!imgs.length) return false;              // 抓不到就交回原流程，不吃掉內容
+        bus.emit("images:paste", { images: imgs });
+        return true;
+      }
+      case "table-fill":
+        // 填進既有表格。失敗（結構不符等）就退回插入新表格，絕不讓資料消失。
+        if (withView((v) => tableCmd.fillCells(v, tableGrid))) return true;
+        return insertMarkdownBlocks(tableCmd.gridToMarkdown(tableGrid));
+
+      case "table":
+        return insertMarkdownBlocks(tableCmd.gridToMarkdown(tableGrid));
+      case "markdown":
+        return insertMarkdownBlocks(toMarkdownForPaste(plain));  // 裸 SVG 會先被包成 ```svg 圍欄
+      default:
+        return false;                                 // 交回 ProseMirror 原本行為
+    }
+  } catch (err) {
+    console.warn("[md-notes] 貼上處理失敗，改用原本流程：", err);
+    return false;
+  }
 }
 
 // 用 mermaid 引擎把語法渲染成 SVG，算完後透過 setPreview 交付「新節點」給 Milkdown 掛載。
@@ -227,6 +335,83 @@ async function loadFromState() {
   suppressChange = true;
   await createEditor(body);
   suppressChange = false;
+}
+
+// ★ BUG-007：SVG 預覽的建構。
+//   之前用 holder.innerHTML = code，走的是「HTML 解析」，會把 feDropShadow 這類
+//   camelCase 標籤轉成小寫而完全失效（濾鏡失效 → 套用該濾鏡的整個群組變透明，
+//   看起來就像整張圖沒出來）。網路上的標準解法是改用 DOMParser 的 image/svg+xml
+//   （XML 解析，大小寫敏感），順便還能用 parsererror 抓出格式錯誤。
+//
+//   策略：
+//     1. 一律先用 XML 解析驗證 → 壞掉就顯示明確訊息，不再靜靜空白
+//     2. 含 feDropShadow 這類「HTML 解析會壞」的標籤 → 用 <img> 內嵌 data URL
+//        （瀏覽器會用 XML 解析該 data URL，大小寫保留；img 內的 SVG 不執行腳本、
+//        不載外部資源，本身就是安全的呈現方式）
+//     3. 其餘維持原本的行內渲染，不動已經正常的東西
+function stripUnsafeSVG(el) {
+  if (!el || el.nodeType !== 1) return;
+  for (const child of Array.from(el.children)) {
+    if (String(child.localName).toLowerCase() === "script") { child.remove(); continue; }
+    stripUnsafeSVG(child);
+  }
+  for (const attr of Array.from(el.attributes || [])) {
+    const name = attr.name.toLowerCase();
+    if (name.startsWith("on")) el.removeAttribute(attr.name);                    // 事件處理器
+    else if ((name === "href" || name === "xlink:href") &&
+             !String(attr.value).trim().startsWith("#")) {
+      el.removeAttribute(attr.name);                                             // 外部連結（離線環境載不到）
+    }
+  }
+}
+
+function buildSVGPreview(code) {
+  const holder = document.createElement("div");
+  holder.className = "svg-preview";
+
+  // 1. 先用 XML 解析驗證（大小寫敏感，且能抓出格式錯誤）
+  let doc = null;
+  try { doc = new DOMParser().parseFromString(code, "image/svg+xml"); } catch (e) { doc = null; }
+  const parseErr = doc && doc.querySelector("parsererror");
+  const rootSvg = doc && doc.documentElement;
+  if (!rootSvg || parseErr || String(rootSvg.localName).toLowerCase() !== "svg") {
+    const why = (parseErr && parseErr.textContent) || "根元素不是 <svg>";
+    console.warn("[md-notes] SVG 解析失敗：", why, "｜前 200 字：", code.slice(0, 200));
+    holder.textContent = "SVG 無法解析（請確認標籤完整、有收尾的 </svg>）";
+    return holder;
+  }
+
+  stripUnsafeSVG(rootSvg);
+
+  // 2. 含「HTML 解析會壞」的標籤 → 走 img data URL，確保瀏覽器用 XML 解析
+  if (needsXmlParsing(code)) {
+    try {
+      const xml = new XMLSerializer().serializeToString(rootSvg);
+      const img = document.createElement("img");
+      img.alt = "SVG";
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+      img.style.maxWidth = "100%";
+      holder.appendChild(img);
+      return holder;
+    } catch (e) {
+      console.warn("[md-notes] SVG 內嵌失敗，改用行內渲染：", e);
+      // 失敗就往下走行內渲染，不讓圖整個消失
+    }
+  }
+
+  // 3. 一般情況：維持原本的行內渲染
+  holder.innerHTML = code;
+  const svg = holder.querySelector("svg");
+  if (!svg) {
+    holder.textContent = "SVG 無法顯示（內容已通過解析，但無法建立節點）";
+    return holder;
+  }
+  // 尺寸保險：沒有 viewBox 又沒給高度時，瀏覽器可能算成 0 高度＝看起來沒渲染。
+  if (!svg.getAttribute("viewBox") && !svg.getAttribute("height")) {
+    svg.setAttribute("height", "200");
+  }
+  svg.style.maxWidth = "100%";
+  return holder;
 }
 
 export async function init(container) {

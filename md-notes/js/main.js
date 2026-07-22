@@ -13,6 +13,7 @@ import { writeNote } from "./core/storage/writer.js";
 import { ensureDir, resolveFile } from "./core/storage/paths.js";
 import { renameNote, softDeleteNote, renameFolder, softDeleteFolder } from "./core/storage/fs-ops.js";
 import session from "./core/storage/session.js";
+import { createSaveGuard } from "./core/save-guard.js";
 
 import shortcuts from "./ui/shortcuts.js";
 import tooltip from "./ui/tooltip.js";
@@ -32,6 +33,17 @@ import milkdownEditor from "./editor/milkdown-editor.js";
 let dirHandle = null;
 let canvasReady = false;
 let canvasVisible = false;
+
+// ★ 換檔前把 Markdown 的未存變更寫回磁碟（BUG-002）。
+//   getRoot 用函式取值，因為 dirHandle 是選資料夾後才有的。
+const flushNoteSave = createSaveGuard({
+  getCurrentNote: () => state.getCurrentNote(),
+  getMarkdown: () => state.getMarkdown(),
+  isDirty: () => state.isDirty(),
+  getRoot: () => dirHandle,
+  writeNote,
+  markSaved: () => state.markSaved(),
+});
 
 async function refreshTree() {
   if (!dirHandle) return;
@@ -71,6 +83,16 @@ async function openCanvasFile(path) {
 async function openDocument(path) {
   if (!dirHandle || !path) return;
   await flushCanvasSave();                   // 切換前先把目前畫布存好，避免快速切換遺失/覆蓋
+
+  // ★ BUG-002：切換前把「目前 Markdown 的未存變更」也存好。
+  //   存不掉就「不切換」——內容仍留在編輯器裡，使用者可重試或手動存，
+  //   總比切過去之後內容從記憶體消失、只剩磁碟舊版好。
+  const flushed = await flushNoteSave();
+  if (!flushed.ok) {
+    bus.emit("toast", { msg: `${flushed.error}（已取消切換，內容仍在編輯器中）` });
+    return;
+  }
+
   try {
     if (path.endsWith(".canvas")) { await openCanvasFile(path); return; }
     state.openNote(path, await readNote(dirHandle, path));
@@ -115,6 +137,14 @@ bus.on("note:create", async ({ parent = "", name } = {}) => {
   try {
     await resolveFile(dirHandle, path, { create: true, makeDirs: true }); // 建空檔（已存在不覆寫）
     await refreshTree();                                                  // 立刻入樹
+
+    // ★ BUG-002：建新檔也是一次「切換」，先把目前筆記的未存變更存好再開新的。
+    const flushed = await flushNoteSave();
+    if (!flushed.ok) {
+      bus.emit("toast", { msg: `${flushed.error}（新筆記已建立，但尚未切換過去）` });
+      return;
+    }
+
     state.openNote(path, await readNote(dirHandle, path));                // 開啟（已存在則載入原內容）
   } catch (err) {
     bus.emit("toast", { msg: `建立筆記失敗：${err.message}` });

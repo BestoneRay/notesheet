@@ -163,8 +163,43 @@ export function deleteColumn(view, pos) {
 }
 
 // ── 操作：增／刪列 ────────────────────────────────────────
+/**
+ * 挑出「內文列」的節點型別。
+ *
+ *   ★ 為什麼不能直接用 roleType(schema, "row")（BUG-012 的根因）：
+ *     Milkdown GFM 的 table_header_row 是這樣定義的 ——
+ *         $nodeSchema("table_header_row", () => ({ ...originalSchema.table_row, … }))
+ *     它「展開了 prosemirror-tables 的 table_row spec」，所以**身上也帶著
+ *     tableRole: "row"**。而 roleType() 是回傳「第一個符合的」，很可能挑到表頭列。
+ *     於是插入列時建出來的是「第二個表頭列」，違反表格的內容規則
+ *         table  =  table_header_row table_row+
+ *     ProseMirror 為了讓它合法，就把表格拆成兩個 —— 使用者看到的「表格被分開」。
+ *
+ *   判斷方式：名稱明確者優先；否則排除「內容只允許表頭儲存格」的那一個。
+ */
+export function pickBodyRowType(schema) {
+  if (!schema || !schema.nodes) return null;
+  const candidates = [];
+  for (const name in schema.nodes) {
+    const t = schema.nodes[name];
+    if (t && t.spec && t.spec.tableRole === "row") candidates.push(t);
+  }
+  if (!candidates.length) return null;
+  if (candidates.length === 1) return candidates[0];
+
+  const named = candidates.find((t) => t.name === "table_row");
+  if (named) return named;
+
+  // 內容只允許 table_header → 那是表頭列，排除掉
+  const body = candidates.filter((t) => {
+    const content = String((t.spec && t.spec.content) || "");
+    return !(/table_header/.test(content) && !/table_cell/.test(content));
+  });
+  return body[0] || candidates[0];
+}
+
 function buildRow(schema, map, refRowIndex) {
-  const rowType = roleType(schema, "row");
+  const rowType = pickBodyRowType(schema);
   const { cellType } = cellTypes(schema, map);
   if (!rowType || !cellType) return null;
   const cols = map.colCount;
@@ -328,6 +363,126 @@ export function moveCell(view, dir) {
   if (!target) return false;
   tr = tr.setSelection(TextSel.create(tr.doc, target.start + 2)); // +2 = 進到 cell 內段落
   view.dispatch(tr);
+  return true;
+}
+
+// ── 貼上：把格線填進既有表格（BUG-011）────────────────────
+
+/**
+ * 規劃「把一份格線填進既有表格」需要擴充多少列／欄。純計算，可測試。
+ *
+ *   ★ 為什麼是擴充而不是裁掉：
+ *     裁掉＝把使用者貼上的資料默默丟掉，違反本專案「絕不遺失資料」的原則。
+ *     不夠就補列補欄，一格都不能少。
+ */
+export function planGridFill({ rowCount = 0, colCount = 0, startRow = 0, startCol = 0, gridRows = 0, gridCols = 0 } = {}) {
+  const endRow = startRow + gridRows;
+  const endCol = startCol + gridCols;
+  return {
+    needRows: Math.max(0, endRow - rowCount),
+    needCols: Math.max(0, endCol - colCount),
+    endRow,
+    endCol,
+  };
+}
+
+// 依既有列的結構造一個同欄數的空列（保留 cell 型別與屬性）。
+function emptyRowLike(rowNode) {
+  const cells = [];
+  rowNode.forEach((cell) => {
+    const empty = cell.type.createAndFill(cell.attrs);
+    if (empty) cells.push(empty);
+  });
+  return cells.length ? rowNode.type.create(rowNode.attrs, cells) : null;
+}
+
+/**
+ * 把一份格線從游標所在的儲存格開始「填進」既有表格。
+ * 列／欄不夠會自動補，絕不裁掉資料。游標不在表格內回 false（呼叫端改插入新表格）。
+ *
+ *   ★ 位置運算原則：所有插入都「由後往前」做，這樣先算好的位置不會被後續修改弄失效。
+ *     表格節點本身的起點 tableStart 不會移動（所有插入都發生在它之後）。
+ *
+ * @returns {boolean} true = 已處理
+ */
+export function fillCells(view, grid) {
+  if (!view || !Array.isArray(grid) || !grid.length) return false;
+  const { state, dispatch } = view;
+  const ctx = getContext(state);
+  if (!ctx) return false;                       // 不在表格內
+
+  const g = padGrid(grid);
+  if (!g.length || !g[0].length) return false;
+
+  const paraType = state.schema.nodes.paragraph;
+  if (!paraType) return false;
+
+  const plan = planGridFill({
+    rowCount: ctx.map.rowCount, colCount: ctx.map.colCount,
+    startRow: ctx.rowIndex, startCol: ctx.colIndex,
+    gridRows: g.length, gridCols: g[0].length,
+  });
+
+  const tableStart = ctx.tableStart;
+  let tr = state.tr;
+
+  // 1) 補欄：每列尾端加 cell。由最後一列往前做。
+  if (plan.needCols > 0) {
+    for (let r = ctx.map.rowCount - 1; r >= 0; r--) {
+      const row = ctx.map.rows[r];
+      const rowCells = ctx.map.cells[r];
+      const template = rowCells[rowCells.length - 1];
+      if (!row || !template) continue;
+      const added = [];
+      for (let i = 0; i < plan.needCols; i++) {
+        const cell = template.node.type.createAndFill(template.node.attrs);
+        if (cell) added.push(cell);
+      }
+      if (added.length) tr = tr.insert(row.end - 1, added);   // 插在列結尾標記之前
+    }
+  }
+
+  // 2) 補列：接在表格內容尾端（用補欄後的結構重算）。
+  if (plan.needRows > 0) {
+    const t1 = tr.doc.nodeAt(tableStart);
+    if (t1) {
+      const m1 = buildCellMap(t1, tableStart);
+      const template = m1.rows[m1.rowCount - 1];
+      if (template) {
+        const added = [];
+        for (let i = 0; i < plan.needRows; i++) {
+          const row = emptyRowLike(template.node);
+          if (row) added.push(row);
+        }
+        if (added.length) tr = tr.insert(tableStart + 1 + t1.content.size, added);
+      }
+    }
+  }
+
+  // 3) 填格：用最終結構重算位置，由後往前寫入。
+  const t2 = tr.doc.nodeAt(tableStart);
+  if (!t2) return false;
+  const m2 = buildCellMap(t2, tableStart);
+
+  const writes = [];
+  for (let r = 0; r < g.length; r++) {
+    const rowCells = m2.cells[ctx.rowIndex + r];
+    if (!rowCells) continue;
+    for (let c = 0; c < g[r].length; c++) {
+      const cell = rowCells[ctx.colIndex + c];
+      if (!cell) continue;
+      writes.push({ cell, text: String(g[r][c] ?? "") });
+    }
+  }
+  if (!writes.length) return false;
+
+  writes.sort((a, b) => b.cell.start - a.cell.start);
+  for (const w of writes) {
+    const para = w.text ? paraType.create(null, state.schema.text(w.text)) : paraType.create();
+    tr = tr.replaceWith(w.cell.start + 1, w.cell.end - 1, para);
+  }
+
+  dispatch(tr.scrollIntoView());
   return true;
 }
 
