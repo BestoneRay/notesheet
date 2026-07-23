@@ -4,6 +4,20 @@
   --font-ui: "Inter", -apple-system, "Segoe UI", "Noto Sans TC", sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "Fira Code", Consolas, monospace;
 
+  /* ── 閱讀區寬度（想調寬窄改這兩行就好，標題／標籤／正文會一起跟著動）──
+     --content-width：整個閱讀區的最大寬度（含左右內距）
+     --content-pad  ：左右內距
+     實際文字寬 = --content-width − 2 × --content-pad */
+  --content-width: min(1440px, 100%);
+  --content-pad: 72px;
+
+  /* ── 換行的兩種間距（Enter 覺得太大／太小就改這兩行）──
+     Shift+Enter（段落內換行）的間距 = 字級 × --body-line-height
+     Enter（開新段落）的間距       = 上面那個 + --para-gap × 2
+     把 --para-gap 設成 0，兩者就會完全一樣高。 */
+  --body-line-height: 1.8;
+  --para-gap: 5px;
+
   --bg: #faf9f7;
   --surface: #ffffff;
   --surface-hover: #f1efec;

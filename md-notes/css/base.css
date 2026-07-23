@@ -56,8 +56,10 @@ body.resizing #viewer { pointer-events: none; }   /* 拖動時避免編輯器搶
 #viewer {
   height: 100%;
   overflow-y: auto;
-  padding: 32px 48px;
-  max-width: 860px;
+  /* 橫向內距與 .note-title / .props-panel 共用同一個變數，三區才會對齊。
+     Crepe 自己那層 padding 已在 css/milkdown-overrides.css 歸零。 */
+  padding: 8px var(--content-pad) 0;
+  max-width: var(--content-width);
   margin: 0 auto;
 }
 #canvas { position: absolute; inset: 0; overflow: hidden; }
@@ -96,27 +98,66 @@ body.resizing #viewer { pointer-events: none; }   /* 拖動時避免編輯器搶
 }
 .tree-act:hover { border-color: var(--accent); color: var(--accent); }
 
+/* ── 檔案樹的一列（BUG-027：要一眼看出誰是資料夾、誰是筆記、誰在誰底下）──
+ *   ★ 縮排導引線：每一層畫一條 1px 的直線，用 repeating-linear-gradient 做，
+ *     寬度由 --depth 決定（JS 在每一列上設好）。這樣不必改 DOM 結構，
+ *     不影響既有的拖曳與複選邏輯。
+ *   ★ 注意背景一律用 background-color 設，不能用 background 簡寫 ——
+ *     簡寫會把 background-image 一起清掉，導引線就消失了。
+ */
 .tree-row {
-  position: relative; display: flex; align-items: center; gap: 4px;
+  position: relative; display: flex; align-items: center; gap: 5px;
   padding-top: 4px; padding-bottom: 4px; padding-right: 6px;
   border-radius: 6px; color: var(--ink); cursor: pointer;
   font: inherit; user-select: none;
+  background-image: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 16px);
+  background-position: 13px 0;   /* 對齊三角形中心：6 + depth*16 + 7 = 13 + depth*16 */
+  background-size: calc(var(--depth, 0) * 16px) 100%;
+  background-repeat: no-repeat;
 }
-.tree-row:hover { background: var(--surface-hover); }
-.tree-tri { flex: 0 0 12px; color: var(--dim); font-size: 10px; text-align: center; }
+.tree-row:hover { background-color: var(--surface-hover); }
+.tree-tri {
+  flex: 0 0 14px; color: var(--dim); font-size: 9px; text-align: center;
+  transition: color .12s;
+}
+.tree-row:hover .tree-tri { color: var(--ink); }
 .tree-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-file.active { background: var(--accent-soft); color: var(--accent); }
-.tree-row.selected { background: #dbeafe; box-shadow: inset 2px 0 0 var(--accent); }
+
+/* 圖示：資料夾用主色（比較搶眼）、筆記用淡色，一眼分得出兩類 */
+.tree-icon { flex: 0 0 14px; display: flex; align-items: center; }
+.tree-icon-folder { color: var(--accent); }
+.tree-icon-note { color: var(--dim); }
+.tree-icon-canvas { color: var(--dim); }
+
+/* 資料夾名稱加粗；筆記維持一般字重 */
+.tree-folder .tree-name { font-weight: 600; }
+.tree-file .tree-name { font-weight: 400; }
+
+/* 資料夾右邊顯示裡面有幾項，收合時也知道有沒有東西 */
+.tree-count {
+  flex: 0 0 auto; font-size: 11px; color: var(--line);
+  min-width: 14px; text-align: right;
+}
+.tree-row:hover .tree-count { color: var(--dim); }
+
+.tree-file.active { background-color: var(--accent-soft); color: var(--accent); }
+.tree-file.active .tree-icon-note,
+.tree-file.active .tree-icon-canvas { color: var(--accent); }
+.tree-row.selected { background-color: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .tree-row.drop-above { box-shadow: inset 0 2px 0 0 var(--accent); }
 .tree-row.drop-below { box-shadow: inset 0 -2px 0 0 var(--accent); }
+/* 拖到資料夾「中間」＝放進去（上下緣仍是排序）。整列外框標起來，跟排序的細線區分。 */
+.tree-row.drop-inside { background-color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* 「⋯」更多動作鈕：只在 hover 該列時顯示，佔一點點寬度、不蓋名稱 */
+/* ★ BUG-025：原本只有 hover 才顯示，使用者根本不知道有這顆按鈕（搬移功能因此像「沒做」）。
+   改成常駐但很淡，hover 才變明顯 —— 看得到才找得到。 */
 .tree-more {
-  flex: 0 0 auto; visibility: hidden;
+  flex: 0 0 auto; opacity: .35;
   border: none; background: transparent; color: var(--dim);
   cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 4px;
 }
-.tree-row:hover .tree-more { visibility: visible; }
+.tree-row:hover .tree-more { opacity: 1; }
 .tree-more:hover { background: var(--surface); color: var(--ink); }
 
 /* 「⋯」彈出選單（position:fixed，座標由 JS 設）*/
@@ -130,6 +171,10 @@ body.resizing #viewer { pointer-events: none; }   /* 拖動時避免編輯器搶
   padding: 6px 10px; border-radius: 5px; font: inherit; color: var(--ink);
 }
 .menu-item:hover { background: var(--surface-hover); }
+.menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+.menu-title { padding: 6px 10px 4px; font-size: 12px; color: var(--dim); }
+.menu-empty { padding: 6px 10px; font-size: 12px; color: var(--dim); }
+.tree-menu-scroll { max-height: 320px; overflow-y: auto; min-width: 190px; }
 .menu-item-danger { color: #c0392b; }
 .menu-item-danger:hover { background: #fbeeee; }
 
@@ -155,26 +200,28 @@ body.resizing #viewer { pointer-events: none; }   /* 拖動時避免編輯器搶
 
 @media (max-width: 720px) {
   #sidebar { flex-basis: 160px; }
-  #viewer { padding: 20px; }
+  :root { --content-pad: 16px; }
 }
 
 /* ── 側邊：筆記清單 + 大綱分區 ── */
-#note-list { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+#note-list { border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 10px; }
 #outline { font-size: 13px; }
 .outline-title { color: var(--dim); padding: 4px 10px; font-weight: 600; }
 .outline-empty { color: var(--dim); padding: 6px 10px; }
+/* 標題大綱：同樣用導引線標出層級，並用字重與顏色分層 */
 .outline-item {
   display: block; width: 100%; text-align: left;
   border: 0; background: transparent; color: var(--ink);
   padding: 3px 10px; cursor: pointer; font: inherit;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-left: 2px solid transparent;
 }
-.outline-item:hover { color: var(--accent); }
-.outline-l1 { padding-left: 10px; font-weight: 600; }
-.outline-l2 { padding-left: 22px; }
-.outline-l3 { padding-left: 34px; }
-.outline-l4 { padding-left: 46px; }
-.outline-l5, .outline-l6 { padding-left: 58px; color: var(--dim); }
+.outline-item:hover { color: var(--accent); background-color: var(--surface-hover); }
+.outline-l1 { padding-left: 10px; font-weight: 650; }
+.outline-l2 { padding-left: 22px; font-weight: 550; border-left-color: var(--line); }
+.outline-l3 { padding-left: 34px; border-left-color: var(--line); }
+.outline-l4 { padding-left: 46px; color: var(--dim); border-left-color: var(--line); }
+.outline-l5, .outline-l6 { padding-left: 58px; color: var(--dim); border-left-color: var(--line); font-size: 12px; }
 
 /* 標題框在 workspace 頂部，viewer 要留出空間 */
 #workspace { display: flex; flex-direction: column; }

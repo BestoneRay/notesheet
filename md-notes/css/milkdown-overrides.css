@@ -1,0 +1,189 @@
+/* css/milkdown-overrides.css
+ * ───────────────────────────────────────────────────────────────
+ * 責任：集中覆寫 vendor/milkdown/milkdown.css 的預設值。
+ * 不做：不放本專案自己的版面（那在 base.css / viewer.css）。
+ *
+ *   ★ 為什麼要獨立一個檔：vendor 不能改（重新打包會整份被覆蓋）。
+ *     所有「Crepe 預設值不合用」的調整都收在這裡，將來要查
+ *     「這條樣式為什麼跟官方不一樣」只要看這個檔。
+ *   ★ 載入順序必須排在 milkdown.css 之後（見 index.html 最後一行 link）。
+ */
+
+/* ── 1. 閱讀寬度（BUG-013）──────────────────────────────
+ *   Crepe 預設：.milkdown .ProseMirror { padding: 60px 120px }
+ *   疊在本專案 #viewer 的 max-width + padding 上之後，
+ *   正文實際可用寬度 = 容器寬 − #viewer 內距 − 這裡的 240px，
+ *   原本只剩 524px，左右一大片空白；而且比標題框縮排 120px，看起來對不齊。
+ *
+ *   → 橫向內距歸零，寬度統一交給 #viewer 的 --content-width 控制，
+ *     這樣「標題 / 標籤欄 / 正文」三區才會對在同一條線上。
+ *   → 底部保留一段留白，讓文件最後一行也能捲到畫面中間好讀的位置。
+ */
+.milkdown .ProseMirror {
+  /* 左右留一點點：#viewer 已經有 --content-pad，這裡是保險 ——
+     表格、程式碼區塊這類會自己撐開的區塊就算算滿寬度，也不會貼死在邊緣上。 */
+  padding: 4px 4px 40vh;
+}
+
+/* ── 2. 清單標記顏色 ────────────────────────────────────
+ *   Crepe 預設用 --crepe-color-outline（淺灰 #a8a8a8）畫「1. 2. 3.」與項目符號，
+ *   在暖白底上幾乎看不見，使用者回報「數字順序的顏色請變回黑色」。
+ *   → 改用本專案的正文色 --ink，深色模式也會自動跟著換。
+ */
+.milkdown .milkdown-list-item-block li .label-wrapper {
+  color: var(--ink);
+}
+.milkdown .milkdown-list-item-block li .label-wrapper svg {
+  fill: var(--ink);
+}
+
+/* 待辦清單的打勾框：未打勾用正文色（看得見），已打勾用強調色（一眼看出完成）。
+   Crepe 是用 .checked / .unchecked 兩個 class 區分的。 */
+.milkdown .milkdown-list-item-block li .label-wrapper .unchecked svg {
+  fill: var(--dim);
+}
+.milkdown .milkdown-list-item-block li .label-wrapper .checked svg {
+  fill: var(--accent);
+}
+
+/* ── 3. 表格儲存格內的換行 `<br>`（BUG-017）──────────────
+ *   GFM 表格的儲存格**不能有真的換行**，`<br>` 是唯一的標準寫法
+ *   （GitHub / Obsidian / HackMD 都這樣用）。容器實測 remark-gfm 確認：
+ *       "| A | 第一行<br>第二行 |"
+ *         → 儲存格節點 = [text "第一行"] [html "<br>"] [text "第二行"]
+ *       往返（parse → stringify）完全無損。
+ *
+ *   ★ 根因：Milkdown 的行內 HTML 節點（preset-commonmark 的 htmlSchema）是
+ *       toDOM: (node) => ["span", { "data-type": "html", "data-value": 值 }, 值]
+ *     —— 把標籤當**字面文字**印出來。所以畫面上看到的是「<br>」三個字，不會換行。
+ *     這也是 <sub> / <sup> 上下標會顯示成標籤原文的同一個原因。
+ *
+ *   ★ 修法刻意只動「顯示」，磁碟一個字都不改：.md 裡仍然是標準的 `<br>`，
+ *     拿到 Obsidian / GitHub 一樣正確 —— 符合「磁碟格式乾淨可攜」的原則。
+ */
+.milkdown span[data-type="html"][data-value^="<br" i] {
+  font-size: 0;                  /* 藏掉字面的「<br>」*/
+}
+.milkdown span[data-type="html"][data-value^="<br" i]::before {
+  /* 留一個很淡的換行記號 —— 不然它寬度為零，就選不到也刪不掉了（概念同 Word 的編輯標記）*/
+  content: "↵";
+  font-size: 0.72rem;
+  color: var(--dim);
+  opacity: 0.45;
+}
+.milkdown span[data-type="html"][data-value^="<br" i]::after {
+  content: "\A";                 /* 真正的換行 */
+  white-space: pre;
+  font-size: 1rem;
+}
+
+/* 其餘行內原始 HTML（<sub> <sup> <kbd> …）目前仍會顯示成字面標籤 —— 那是
+   Milkdown 的設計，不是壞掉。至少讓它看起來就是「一段原始 HTML」，別跟正文混淆。 */
+.milkdown span[data-type="html"]:not([data-value^="<br" i]) {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--dim);
+  background: var(--code-bg);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+/* ── 4. 減少閱讀時的畫面跳動（BUG-021，防禦性）──────────
+ *   症狀：閱讀時畫面會跳，往上滑最明顯。容器裡重現不出來（要真的瀏覽器＋真的內容），
+ *   所以這裡做的是「消除所有已知會造成高度突變的來源」，而不是針對某一條根因。
+ *
+ *   已排除的可能：vendor 的 milkdown.css 裡沒有 content-visibility、沒有 contain、
+ *   也沒有 overflow-anchor: none —— 所以瀏覽器的捲動錨定本來就是開著的。
+ *
+ *   剩下的高度突變來源就是「非同步才知道大小」的東西：
+ *     mermaid 圖表：先顯示很矮的「圖表渲染中…」，算完換成整張 SVG
+ *     SVG 預覽    ：解析後才知道實際高度
+ *     圖片        ：本機圖檔要先讀成 blob URL，載入前高度是 0
+ *   → 先把位子占好，換上真內容時高度變化就小很多。
+ */
+.mermaid-preview { min-height: 180px; align-items: center; }
+.svg-preview { min-height: 120px; align-items: center; }
+
+/* 圖片載入前先占一塊位子（載入後由圖片本身的高度接手）。
+   用很淡的底色，看起來像「圖片載入中」而不是破版。 */
+.milkdown .milkdown-image-block > .image-wrapper {
+  min-height: 60px;
+}
+
+/* 明確打開捲動錨定 —— 這是瀏覽器預設值，寫出來是為了避免日後有人不小心關掉。 */
+#viewer { overflow-anchor: auto; }
+
+/* ── 5. 統一正文的區塊間距（BUG-023）────────────────────
+ *   症狀：使用者回報「Enter 有時候跳一行、有時候跳兩行，好像發生在有排版格式的時候」。
+ *
+ *   ★ 兩層原因：
+ *
+ *   (1) Enter 與 Shift+Enter 本來就不一樣（這是設計，不是 bug）：
+ *         Enter       → 開一個**新段落**（Markdown 裡是空一行）→ 間距較大
+ *         Shift+Enter → 同一段落內換行（硬換行）→ 只有一個行高
+ *
+ *   (2) ★★ 真正的 bug：專案裡有**兩套間距系統疊在一起**。
+ *       Crepe 的做法是 `.milkdown * { margin: 0 }` 之後全部用 padding
+ *       （例如 .ProseMirror p { padding: 4px 0 }）；
+ *       而 css/viewer.css 又疊了一套 margin（p .4em、h .6em、ul/ol .4em…）
+ *       —— 那套 CSS 是當年寫給自製 live-editor 的，換成 Milkdown 後沒清掉。
+ *
+ *       兩套並存本身還不致命，致命的是：
+ *         **margin 會摺疊，padding 不會，而且 flex 容器內的 margin 也不會摺疊。**
+ *       Crepe 大量使用 flex 佈局（.milkdown-list-item-block > .list-item 就是
+ *       display:flex，圖片區塊、表格區塊也是），於是：
+ *         一般段落之間 → 上下 margin 摺疊成一份 → 「跳一行」
+ *         清單／圖片／表格這些 flex 區塊裡 → margin 不摺疊、上下相加 → 「跳兩行」
+ *       這正好對應「發生在有排版格式的時候」。
+ *
+ *   ★ 修法：正文區一律回歸 Crepe 的 padding 系統，margin 歸零。
+ *     padding 永遠是相加的，所以不管在不在 flex 容器裡，間距都一致。
+ *     要整份調鬆緊，改下面這幾個 padding 數字就好。
+ */
+#viewer .milkdown .ProseMirror p,
+#viewer .milkdown .ProseMirror ul,
+#viewer .milkdown .ProseMirror ol,
+#viewer .milkdown .ProseMirror li,
+#viewer .milkdown .ProseMirror blockquote,
+#viewer .milkdown .ProseMirror pre,
+#viewer .milkdown .ProseMirror hr,
+#viewer .milkdown .ProseMirror table,
+#viewer .milkdown .ProseMirror h1,
+#viewer .milkdown .ProseMirror h2,
+#viewer .milkdown .ProseMirror h3,
+#viewer .milkdown .ProseMirror h4,
+#viewer .milkdown .ProseMirror h5,
+#viewer .milkdown .ProseMirror h6,
+#viewer .milkdown .ProseMirror .katex-display {
+  margin: 0;
+}
+
+/* 間距一律用 padding（改這幾行就能整份調鬆緊）*/
+/* ★ 兩種換行的間距在這裡決定（數值在 css/theme.css，改那邊就好）：
+     Shift+Enter 走的是「同一段落內的行距」→ line-height
+     Enter 走的是「段落與段落之間」        → line-height + padding 上下各一份
+   原本 Crepe 的 line-height 是 24px（16px 字級 ÷ 1.5），對中文偏擠，
+   所以段落內看起來像「只跳半格」、段落之間又顯得特別開。放寬行距後兩者比例就正常了。 */
+#viewer .milkdown .ProseMirror p {
+  padding: var(--para-gap) 0;
+  line-height: var(--body-line-height);
+}
+#viewer .milkdown .ProseMirror li { line-height: var(--body-line-height); }
+#viewer .milkdown .ProseMirror blockquote { line-height: var(--body-line-height); }
+#viewer .milkdown .ProseMirror h1 { padding: 22px 0 6px; }
+#viewer .milkdown .ProseMirror h2 { padding: 20px 0 5px; }
+#viewer .milkdown .ProseMirror h3,
+#viewer .milkdown .ProseMirror h4,
+#viewer .milkdown .ProseMirror h5,
+#viewer .milkdown .ProseMirror h6 { padding: 16px 0 4px; }
+#viewer .milkdown .ProseMirror ul,
+#viewer .milkdown .ProseMirror ol,
+#viewer .milkdown .ProseMirror blockquote,
+#viewer .milkdown .ProseMirror table,
+#viewer .milkdown .ProseMirror hr { padding-top: 6px; padding-bottom: 6px; }
+
+/* ★ 清單項目「裡面」的段落不再另外加間距，否則清單會被撐開成兩倍
+   —— 這正是使用者看到「有排版格式時跳兩行」最明顯的地方。 */
+#viewer .milkdown .ProseMirror li p { padding: 1px 0; }
+#viewer .milkdown .ProseMirror li ul,
+#viewer .milkdown .ProseMirror li ol { padding-top: 0; padding-bottom: 0; }

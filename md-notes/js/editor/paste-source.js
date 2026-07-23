@@ -19,6 +19,7 @@
  */
 
 import { looksLikeSVG } from "./preview-lang.js";
+import { hasKatexHTML } from "./katex-clip.js";
 
 // 只留文字與數字（含中日文），用來比對「同一段內容是否存在」。
 // 這樣可同時吃掉 HTML 標籤、跳脫字元（&lt;）與排版空白造成的差異。
@@ -87,6 +88,10 @@ export function shouldPreferPlainMarkdown(plain, html) {
 
   if (htmlLostFencedContent(p, html)) return true;   // (A) HTML 已缺損
   if (hasDisplayMath(p)) return true;                // (B) 公式走 HTML 不會變公式
+  // (C) BUG-016：來源是 KaTeX 渲染畫面。走 HTML 會把 MathML 文字 + LaTeX + 字形文字
+  //     三份一起貼進來（使用者回報的「公式重複出現三次」）。改走純文字，
+  //     由 katex-clip 用 annotation 裡的原始 LaTeX 修回 $…$。
+  if (hasKatexHTML(html)) return true;
 
   return false;                              // 其餘維持原本的 HTML 貼上
 }

@@ -11,6 +11,7 @@
  */
 
 import bus from "../core/bus.js";
+import { dropZone, planTreeDrop, moveInList, collectMoveTargets } from "./tree-drop.js";
 
 let el;
 let tree = { folders: [], files: [] };
@@ -22,6 +23,16 @@ let pending = null;                // { mode:"create"|"rename"|"delete"|"batch-d
 let menu = null;                   // { path, kind, x, y }
 let docClose = null;               // 選單的 outside-click 監聽
 let dragPath = null;               // 拖曳中的項目路徑（同層重排用）
+
+// ── 圖示（內嵌 SVG，離線、用 currentColor 跟著主題走）──
+//   ★ BUG-027：原本資料夾與筆記除了一個三角形之外長得一模一樣，
+//     使用者回報「很難分辨誰是資料夾誰是筆記還有他們的分支關係」。
+const ICON = {
+  folderClosed: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M1.75 4.25a1 1 0 0 1 1-1h3.1l1.2 1.5h6.2a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-10.5a1 1 0 0 1-1-1z"/></svg>`,
+  folderOpen: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M1.75 12.25v-8a1 1 0 0 1 1-1h3.1l1.2 1.5h6.2a1 1 0 0 1 1 1v1"/><path d="M1.75 12.25 3.4 6.9h11.1l-1.65 5.35z"/></svg>`,
+  note: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.25 2.25h6l3.5 3.5v8a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5z"/><path d="M9.25 2.25v3.5h3.5"/></svg>`,
+  canvas: `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="4" r="1.8"/><circle cx="12" cy="5" r="1.8"/><circle cx="6" cy="12" r="1.8"/><path d="M5.6 4.4l4.7.3M5.1 5.6l.7 4.7"/></svg>`,
+};
 
 const enc = encodeURIComponent;
 const dec = decodeURIComponent;
@@ -66,29 +77,34 @@ function moreBtn(pathEnc, kind) {
   return `<button class="tree-more" title="更多動作" data-action="menu" data-kind="${kind}" data-path="${pathEnc}">⋯</button>`;
 }
 
+const INDENT = 16;   // 每一層的縮排寬度（導引線也照這個間距畫）
+
 function folderRow(folder, depth) {
   const open = expanded.has(folder.path);
-  const pad = 6 + depth * 14;
+  const pad = 6 + depth * INDENT;
   const p = enc(folder.path);
   const sel = selected.has(folder.path) ? " selected" : "";
+  const n = (folder.folders.length || 0) + (folder.files.length || 0);
   return (
-    `<div class="tree-row tree-folder${sel}" draggable="true" style="padding-left:${pad}px" data-action="toggle" data-kind="folder" data-path="${p}">` +
+    `<div class="tree-row tree-folder${sel}" draggable="true" style="--depth:${depth}; padding-left:${pad}px" data-action="toggle" data-kind="folder" data-path="${p}">` +
       `<span class="tree-tri">${open ? "▾" : "▸"}</span>` +
+      `<span class="tree-icon tree-icon-folder">${open ? ICON.folderOpen : ICON.folderClosed}</span>` +
       `<span class="tree-name tree-folder-name"></span>` +
+      `<span class="tree-count">${n}</span>` +
       moreBtn(p, "folder") +
     `</div>`
   );
 }
 
 function fileRow(file, depth) {
-  const pad = 6 + depth * 14 + 16;
+  const pad = 6 + depth * INDENT + 14;    // 多空出三角形那一格，與資料夾名稱對齊
   const p = enc(file.path);
   const isActive = file.path === active;
   const sel = selected.has(file.path) ? " selected" : "";
-  const icon = file.type === "canvas" ? `<span class="tree-file-icon" title="心智圖畫布">◈</span>` : "";
+  const isCanvas = file.type === "canvas";
   return (
-    `<div class="tree-row tree-file${isActive ? " active" : ""}${sel}" draggable="true" style="padding-left:${pad}px" data-action="open" data-kind="note" data-path="${p}">` +
-      icon +
+    `<div class="tree-row tree-file${isActive ? " active" : ""}${sel}" draggable="true" style="--depth:${depth}; padding-left:${pad}px" data-action="open" data-kind="note" data-path="${p}">` +
+      `<span class="tree-icon tree-icon-${isCanvas ? "canvas" : "note"}" title="${isCanvas ? "心智圖畫布" : "筆記"}">${isCanvas ? ICON.canvas : ICON.note}</span>` +
       `<span class="tree-name tree-file-name"></span>` +
       moreBtn(p, "note") +
     `</div>`
@@ -143,8 +159,25 @@ function menuHTML() {
     items += `<button class="menu-item" data-action="m-new-folder" data-path="${p}">新增子資料夾</button>`;
     items += `<button class="menu-item" data-action="m-new-canvas" data-path="${p}">新增畫布</button>`;
   }
+  // ★ BUG-025：拖曳雖然做得到，但沒有看得見的入口。這裡補上明確的選項。
+  items += `<div class="menu-sep"></div>`;
+  items += `<button class="menu-item" data-action="m-up" data-path="${p}">↑ 上移</button>`;
+  items += `<button class="menu-item" data-action="m-down" data-path="${p}">↓ 下移</button>`;
+  items += `<button class="menu-item" data-action="m-move" data-kind="${menu.kind}" data-path="${p}">→ 移到資料夾…</button>`;
+  items += `<div class="menu-sep"></div>`;
   items += `<button class="menu-item" data-action="m-rename" data-kind="${menu.kind}" data-path="${p}">改名</button>`;
   items += `<button class="menu-item menu-item-danger" data-action="m-delete" data-kind="${menu.kind}" data-path="${p}">刪除</button>`;
+
+  // 第二層：選要搬去哪個資料夾
+  if (menu.mode === "move") {
+    const targets = collectMoveTargets(tree, menu.path);
+    items = `<div class="menu-title">移到哪個資料夾？</div>`;
+    if (!targets.length) items += `<div class="menu-empty">沒有其他資料夾可以搬</div>`;
+    else items += targets.map((t) =>
+      `<button class="menu-item" data-action="m-move-to" data-path="${p}" data-target="${enc(t.path)}"></button>`).join("");
+    items += `<div class="menu-sep"></div><button class="menu-item" data-action="m-move-cancel" data-path="${p}">取消</button>`;
+    return `<div class="tree-menu tree-menu-scroll" id="tree-menu" style="top:${menu.y}px; left:${menu.x}px">${items}</div>`;
+  }
   return `<div class="tree-menu" id="tree-menu" style="top:${menu.y}px; left:${menu.x}px">${items}</div>`;
 }
 
@@ -197,6 +230,12 @@ function render() {
   }
   el.querySelectorAll(".tree-folder-name").forEach((n) => { n.textContent = baseName(dec(n.closest(".tree-row").dataset.path)); });
   el.querySelectorAll(".tree-file-name").forEach((n) => { n.textContent = baseName(dec(n.closest(".tree-row").dataset.path)); });
+  if (menu && menu.mode === "move") {
+    const targets = collectMoveTargets(tree, menu.path);
+    el.querySelectorAll('[data-action="m-move-to"]').forEach((btn, i) => {
+      if (targets[i]) btn.textContent = targets[i].label;      // textContent 填入，杜絕注入
+    });
+  }
 
   if (pending && (pending.mode === "create" || pending.mode === "rename")) {
     const input = el.querySelector(".tree-input");
@@ -246,7 +285,7 @@ function confirm() {
 // ── ⋯ 選單 ──
 function openMenu(path, kind, btn) {
   const r = btn.getBoundingClientRect();
-  menu = { path, kind, x: Math.round(r.right - 150), y: Math.round(r.bottom + 2) };
+  menu = { path, kind, mode: null, x: Math.round(r.right - 170), y: Math.round(r.bottom + 2) };
   if (menu.x < 8) menu.x = 8;
   render();
   docClose = (e) => { if (!e.target.closest || !e.target.closest("#tree-menu")) closeMenu(); };
@@ -267,7 +306,17 @@ function selectOnly(path) { selected.clear(); if (path) selected.add(path); }
 
 // ── 拖曳重排（同一層內；順序存 localStorage，不動 .md）──
 function clearDropMark() {
-  if (el) el.querySelectorAll(".drop-above,.drop-below").forEach((n) => n.classList.remove("drop-above", "drop-below"));
+  if (el) el.querySelectorAll(".drop-above,.drop-below,.drop-inside")
+            .forEach((n) => n.classList.remove("drop-above", "drop-below", "drop-inside"));
+}
+
+// 從一次拖曳事件算出「動作計畫」。判斷邏輯全在 tree-drop.js（純函式、有測試）。
+function planFromEvent(e, row) {
+  const path = dec(row.dataset.path);
+  const kind = kindOf.get(path) || (row.classList.contains("tree-folder") ? "folder" : "note");
+  const r = row.getBoundingClientRect();
+  const zone = dropZone(r.height ? (e.clientY - r.top) / r.height : 0.5, kind === "folder");
+  return { plan: planTreeDrop({ dragPath: dragPath, targetPath: path, targetKind: kind, zone }), path };
 }
 function reorder(fromPath, toPath, below) {
   const parent = parentOf(fromPath);
@@ -284,6 +333,20 @@ function reorder(fromPath, toPath, below) {
   names.splice(ti, 0, fromName);
   orderStore[parent] = names;
   saveOrder();
+  render();
+}
+
+// 同層上移／下移一格。順序存 localStorage，不動 .md 檔（與拖曳排序同一套）。
+function nudge(path, dir) {
+  const parent = parentOf(path);
+  const node = findNode(parent);
+  if (!node) return;
+  const names = sortedChildren(node).map((c) => c.name);
+  const next = moveInList(names, baseName(path), dir);
+  if (!next) { bus.emit("toast", { msg: dir < 0 ? "已經在最上面了" : "已經在最下面了" }); return; }
+  orderStore[parent] = next;
+  saveOrder();
+  closeMenu();
   render();
 }
 
@@ -322,22 +385,25 @@ export function init() {
     clearDropMark();
     const row = e.target.closest(".tree-row");
     if (!row) return;
-    const path = dec(row.dataset.path);
-    if (path === dragPath || parentOf(path) !== parentOf(dragPath)) return;  // 只允許同層
+    const { plan } = planFromEvent(e, row);
+    if (plan.action === "none") return;          // 不給放：不 preventDefault，游標會顯示禁止
     e.preventDefault();
-    const r = row.getBoundingClientRect();
-    row.classList.add((e.clientY - r.top) > r.height / 2 ? "drop-below" : "drop-above");
+    if (plan.action === "move") row.classList.add("drop-inside");
+    else row.classList.add(plan.below ? "drop-below" : "drop-above");
   });
   el.addEventListener("drop", (e) => {
     if (!dragPath) { clearDropMark(); return; }
     const row = e.target.closest(".tree-row");
     clearDropMark();
     if (row) {
-      const path = dec(row.dataset.path);
-      if (path !== dragPath && parentOf(path) === parentOf(dragPath)) {
+      const { plan } = planFromEvent(e, row);
+      if (plan.action === "reorder") {
         e.preventDefault();
-        const r = row.getBoundingClientRect();
-        reorder(dragPath, path, (e.clientY - r.top) > r.height / 2);
+        reorder(dragPath, dec(row.dataset.path), plan.below);
+      } else if (plan.action === "move") {
+        // ★ 搬移交給 main.js 走 fs-ops：先複製到新位置＋讀回驗證，確認無誤才移除舊的。
+        e.preventDefault();
+        bus.emit("item:move", { path: dragPath, newPath: plan.newPath, kind: kindOf.get(dragPath) || "note" });
       }
     }
     dragPath = null;
@@ -365,6 +431,17 @@ export function init() {
     else if (action === "m-new-note") startCreate("note", path);
     else if (action === "m-new-folder") startCreate("folder", path);
     else if (action === "m-new-canvas") startCreate("canvas", path);
+    else if (action === "m-up") nudge(path, -1);
+    else if (action === "m-down") nudge(path, 1);
+    else if (action === "m-move") { menu = { ...menu, mode: "move" }; render(); }
+    else if (action === "m-move-cancel") { menu = { ...menu, mode: null }; render(); }
+    else if (action === "m-move-to") {
+      const target = dec(t.dataset.target || "");
+      const leaf = baseName(path);
+      const newPath = target ? `${target}/${leaf}` : leaf;
+      closeMenu();
+      bus.emit("item:move", { path, newPath, kind: kindOf.get(path) || "note" });
+    }
     else if (action === "m-rename") startRename(kind, path);
     else if (action === "m-delete") startDelete(kind, path);
     else if (action === "confirm") confirm();

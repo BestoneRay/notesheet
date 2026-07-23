@@ -30,6 +30,23 @@ const CONTENT = `
   <ul>
     <li><b>區塊控制把手</b>：游標停在某段落旁會浮現一個小圖示。<b>＋</b> 可插入新區塊（標題、清單、程式碼、表格、圖片、引言、分隔線…）；按住把手可<b>拖曳重排</b>區塊。</li>
     <li><b>斜線指令</b>：在空行開頭打 <code>/</code>，也會叫出同一個插入選單。</li>
+    <li><b>換行有兩種</b>：<kbd>Enter</kbd> 是<b>開新段落</b>（Markdown 裡就是空一行），間距較大；
+      <kbd>Shift</kbd>+<kbd>Enter</kbd> 是<b>同一段落內換行</b>，只跳一個行高。
+      需要「緊接著的下一行」（例如地址、詩句）就用 Shift+Enter。
+      <p class="help-note">兩者的間距可以自己調：<code>css/theme.css</code> 裡的 <code>--body-line-height</code> 是段落內的行距（Shift+Enter），
+      <code>--para-gap</code> 是段落之間額外加的距離（Enter）。把 <code>--para-gap</code> 設成 <code>0</code>，兩種換行就會一樣高。</p></li>
+    <li><b>上標／下標</b>：選取文字後 <kbd>Ctrl+Shift+S</kbd> 變下標（H<sub>2</sub>O 的 2）、<kbd>Ctrl+Shift+U</kbd> 變上標（x<sup>2</sup> 的 2）。也支援 Word 的 <kbd>Ctrl+=</kbd>／<kbd>Ctrl+Shift+=</kbd>，但那組可能被瀏覽器的「放大頁面」攔走，攔走時請用字母鍵那組。
+      磁碟上存成標準的 <code>&lt;sub&gt;</code> / <code>&lt;sup&gt;</code>，Obsidian 與 GitHub 都能正確顯示。
+      <p class="help-note">編輯畫面上會看到灰色的小標籤 —— 那是 Milkdown 顯示原始 HTML 的方式，不是壞掉。</p>
+    </li>
+    <li><b>程式碼區塊</b>：<kbd>Ctrl+Shift+K</kbd> 把游標這一段變成程式碼區塊，不必自己打三個反引號
+      （中文輸入法根本打不出反引號 —— 注音的那個鍵是「˙」）。</li>
+    <li><b>清單（中文輸入法也能用）</b>：<kbd>Ctrl+Shift+L</kbd> 無序清單、<kbd>Ctrl+Shift+E</kbd> 有序清單、<kbd>Ctrl+Shift+X</kbd> 待辦清單（工具列也有<b>待辦清單</b>鈕）。
+      在待辦清單項上再按一次 <kbd>Ctrl+Shift+X</kbd> 會變回一般清單項；打勾框直接用滑鼠點。
+      <p class="help-note">★ 為什麼要用快捷鍵：直接打 <code>1.</code>、<code>-&nbsp;</code>、<code>/</code> 只有<b>英數模式</b>有效。
+      注音輸入法的數字鍵 1–9 是ㄅㄉˇˋㄓˊ˙ㄚㄞ，<code>-</code> 是ㄦ，中文模式下根本打不出這些字元，
+      所以任何靠打字觸發的語法都會失效。★ 快捷鍵一律是 <kbd>Ctrl+Shift+字母</kbd>，刻意不用數字或標點鍵 —— 微軟注音的全形標點快速鍵就是 Ctrl／Ctrl+Shift 加數字或標點（例如 Ctrl+Shift+9 會打出「），而且切成英數也一樣會被搶走。</p>
+    </li>
     <li><b>表格（Excel 式操作）</b>：工具列表格鈕在游標處插入表格。之後：
       <ul>
         <li><b>「＝」把手（列／欄的控制點）</b>：滑鼠移到表格<b>最上緣</b>（欄的上方）或<b>最左緣</b>（列的左邊），會浮現一個像<b>等號</b>的小把手。
@@ -103,14 +120,26 @@ const CONTENT = `
   <ul>
     <li><b>標題</b>：<code># 大標</code>、<code>## 次標</code>、<code>### 小標</code>（井號愈多層級愈小）。</li>
     <li><b>強調</b>：<code>**粗體**</code>、<code>*斜體*</code>、<code>~~刪除線~~</code>、<code>\`行內程式碼\`</code>。</li>
-    <li><b>清單</b>：<code>- 項目</code>（項目符號）、<code>1. 項目</code>（編號），縮排兩格變子項目。</li>
-    <li><b>待辦</b>：<code>- [ ] 未完成</code>、<code>- [x] 已完成</code>。</li>
+    <li><b>清單</b>：<code>- 項目</code>（項目符號）、<code>1. 項目</code>（編號），縮排兩格變子項目。打字觸發僅限英數模式，中文模式請用 <kbd>Ctrl+Shift+L</kbd> / <kbd>Ctrl+Shift+E</kbd>。</li>
+    <li><b>待辦</b>：<code>- [ ] 未完成</code>、<code>- [x] 已完成</code>。要先有清單項（先打 <code>-</code> 加空白），再打 <code>[</code> 空白 <code>]</code>，<b>而且後面一定要再按一個空白</b>才會變成打勾框。
+      <p class="help-note">★ 兩個容易踩到的點：(1) <code>[ ]</code> 後面沒有空白就不會觸發，那行會被當成普通文字，存檔時 <code>[</code> 會被加上反斜線變成 <code>\\[</code>。
+      (2) <b>打勾框後面一定要有文字</b> —— Markdown 規格要求如此，空的打勾框存檔後會退回成普通項目符號。用 <kbd>Ctrl+Shift+X</kbd> 或工具列按鈕一樣要補上文字。</p></li>
     <li><b>引言</b>：<code>&gt; 引用文字</code>。</li>
     <li><b>連結／圖片</b>：<code>[文字](網址)</code>；圖片前面多一個驚嘆號 <code>![說明](路徑)</code>。</li>
     <li><b>程式碼區塊</b>：用三個反引號 <code>\`\`\`</code> 包起來，第一行接語言（如 <code>js</code>、<code>python</code>）。</li>
     <li><b>表格</b>：<code>| 欄1 | 欄2 |</code> 換行 <code>| --- | --- |</code> 再接每一列。</li>
+    <li><b>儲存格內換行</b>：表格的儲存格不能有真的換行，要用 <code>&lt;br&gt;</code>（這是 GitHub／Obsidian 通用的標準寫法）。編輯畫面會顯示成一個很淡的 <b>↵</b> 記號並實際換行；存到磁碟仍是標準的 <code>&lt;br&gt;</code>。</li>
     <li><b>分隔線</b>：單獨一行 <code>---</code>。</li>
     <li><b>公式</b>：整塊用 <code>$$</code> 前後包住（LaTeX 語法）。</li>
+  </ul>
+
+  <h3>整理檔案（拖曳）</h3>
+  <ul>
+    <li><b>上下移動</b>：直接<b>拖曳</b>左側清單的項目。拖到另一項的<b>上緣或下緣</b>會出現一條線，放開就排到那個位置（順序記在瀏覽器，不會改到 .md 檔）。</li>
+    <li><b>放進資料夾</b>：把項目拖到<b>資料夾那一列的中間</b>，整列會亮起外框，放開就搬進去。資料夾本身也可以這樣搬。</li>
+    <li><b>不想用拖曳？</b>每一列右邊都有「<b>⋯</b>」按鈕，裡面有 <b>↑上移</b>、<b>↓下移</b>、<b>→移到資料夾…</b>（會列出所有資料夾讓你點選）。這條路比拖曳穩，也不必練手感。</li>
+    <li><b>搬移是安全的</b>：先把內容複製到新位置並讀回驗證，確認無誤才移除舊的；目標同名已存在時會直接擋下，絕不覆蓋。</li>
+    <li>在資料夾列的「⋯」選單裡可以<b>新增筆記／子資料夾／畫布</b>到該資料夾底下。</li>
   </ul>
 
   <h3>資料夾與筆記管理</h3>

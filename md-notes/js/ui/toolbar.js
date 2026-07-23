@@ -18,6 +18,7 @@ const ICONS = {
   newnote: `<path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10z"/><path d="M13 3v7h7"/><path d="M12 12v5M9.5 14.5h5"/>`,
   save: `<path d="M5 3h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M8 3v5h7V3"/><path d="M8 21v-6h8v6"/>`,
   table: `<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>`,
+  tasklist: `<path d="M4 6.5l1.8 1.8L9 5"/><path d="M4 13.5l1.8 1.8L9 12"/><path d="M12 7h8M12 14h8M12 20h5"/>`,
   canvas: `<circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="7" r="2.4"/><circle cx="9" cy="18" r="2.4"/><path d="M8.3 6.7l7.4 .3M7.6 8.2l1.1 7.5"/>`,
   source: `<path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>`,
   shot: `<path d="M4 8h3l2-2h6l2 2h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/>`,
@@ -43,6 +44,7 @@ function render() {
     button("btn-new", "新增筆記", "note:new", "建立一則新的 .md 筆記", "newnote") +
     button("btn-save", "存檔", "note:save", "把目前筆記寫入磁碟（會先備份舊版到 .trash）", "save") +
     button("btn-table", "表格", "editor:insert-table", "在游標處插入一個表格", "table") +
+    button("btn-tasklist", "待辦清單", "editor:list-task", "把游標這一段變成待辦清單；再按一次變回一般清單。中英輸入法模式都能用", "tasklist") +
     button("btn-canvas", "心智圖", "canvas:new", "新增一個心智圖畫布（現有畫布可從左側清單直接開啟）", "canvas") +
     button("btn-source", "原始碼", "source:toggle", "檢視 / 編輯整篇 Markdown 原始碼", "source") +
     button("btn-shot", "截圖", "note:screenshot", "把目前筆記畫面存成 PNG 圖片", "shot") +
@@ -53,6 +55,7 @@ function render() {
   el.querySelector("#btn-new").onclick = () => bus.emit("note:new");
   el.querySelector("#btn-save").onclick = () => bus.emit("note:save");
   el.querySelector("#btn-table").onclick = () => bus.emit("editor:insert-table");
+  el.querySelector("#btn-tasklist").onclick = () => bus.emit("editor:list-task");
   el.querySelector("#btn-canvas").onclick = () => bus.emit("canvas:new");
   el.querySelector("#btn-source").onclick = () => bus.emit("source:toggle");
   el.querySelector("#btn-shot").onclick = () => bus.emit("note:screenshot");

@@ -204,6 +204,32 @@ bus.on("folder:rename", async ({ path, name } = {}) => {
   bus.emit("toast", { msg: "資料夾已改名" });
 });
 
+// ── 搬移到別的資料夾（sidebar 拖曳送來 {path, newPath, kind}）──
+//   ★ 用的是既有的 renameNote / renameFolder：它們本來就支援跨資料夾，
+//     而且做法是「先複製到新位置 → 讀回驗證 → 確認無誤才移除舊的」，
+//     目標已存在時一律擋下不覆蓋。所以搬移過程中內容永遠有一份完好的副本。
+bus.on("item:move", async ({ path, newPath, kind } = {}) => {
+  if (!dirHandle || !path || !newPath || path === newPath) return;
+
+  // 先把目前筆記的未存變更寫回磁碟，否則搬移是從磁碟複製，記憶體裡的新編輯會遺失（BUG-002 的原則）。
+  const flushed = await flushNoteSave();
+  if (!flushed.ok) { bus.emit("toast", { msg: `${flushed.error}（已取消搬移）` }); return; }
+
+  const cur = state.getCurrentNote();
+  const curIsIt = cur === path;
+  const curInside = cur && cur.startsWith(path + "/");
+
+  const r = kind === "folder"
+    ? await renameFolder(dirHandle, path, newPath)
+    : await renameNote(dirHandle, path, newPath);
+  if (!r.ok && !r.unchanged) { bus.emit("toast", { msg: r.error }); return; }
+
+  await refreshTree();
+  const moved = curIsIt ? newPath : (curInside ? newPath + cur.slice(path.length) : null);
+  if (moved) { try { state.openNote(moved, await readNote(dirHandle, moved)); } catch {} }
+  bus.emit("toast", { msg: `已搬移到 ${newPath}` });
+});
+
 // ── 刪除筆記（軟刪除到 .trash）──
 bus.on("note:delete", async ({ path } = {}) => {
   if (!dirHandle || !path) return;

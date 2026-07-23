@@ -79,9 +79,9 @@
 .note-title {
   display: block;
   width: 100%;
-  max-width: 860px;
+  max-width: var(--content-width);
   margin: 24px auto 0;
-  padding: 0 48px;
+  padding: 0 var(--content-pad);
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -117,7 +117,7 @@
 .prop-empty { color: var(--dim); font-size: 13px; }
 
 /* ── 標籤面板（可編輯）── */
-.props-panel { max-width: 860px; margin: 4px auto 8px; padding: 0 48px; }
+.props-panel { max-width: var(--content-width); margin: 4px auto 8px; padding: 0 var(--content-pad); }
 .tags-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .tags-label { color: var(--dim); font-size: 13px; margin-right: 4px; }
 .tag-chip {

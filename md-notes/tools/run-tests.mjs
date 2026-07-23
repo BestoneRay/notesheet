@@ -22,6 +22,10 @@ const FILES = [
   "../tests/regression/paste-router.test.js",
   "../tests/regression/table-fill.test.js",
   "../tests/regression/table-row-type.test.js",
+  "../tests/regression/list-format.test.js",
+  "../tests/regression/katex-clip.test.js",
+  "../tests/regression/tree-drop.test.js",
+  "../tests/regression/shortcuts.test.js",
 ];
 
 for (const f of FILES) {

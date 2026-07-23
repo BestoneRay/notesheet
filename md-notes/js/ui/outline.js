@@ -11,6 +11,7 @@ import state from "../core/state.js";
 import { parseBlocks } from "../editor/blocks.js";
 
 let el;
+let lastKey = null;   // 上次渲染的標題清單指紋；沒變就不重建（打字時每個字都會觸發 build）
 
 function build() {
   if (!el) return;
@@ -22,6 +23,12 @@ function build() {
       if (m) headings.push({ level: m[1].length, text: m[2].trim(), index: i });
     }
   });
+
+  // ★ 標題沒變就不動 DOM。state:changed 每打一個字就會發一次，
+  //   每次都重建整份大綱是白費的重排，也是畫面跳動的可能來源之一。
+  const key = headings.map((h) => `${h.level}|${h.index}|${h.text}`).join("\n");
+  if (key === lastKey) return;
+  lastKey = key;
 
   if (headings.length === 0) {
     el.innerHTML = `<div class="outline-empty">（無標題）</div>`;
@@ -44,7 +51,7 @@ export function init() {
     if (btn) bus.emit("outline:goto", Number(btn.dataset.index));
   });
   bus.on("state:changed", build);
-  bus.on("note:opened", build);
+  bus.on("note:opened", () => { lastKey = null; build(); });
   build();
 }
 

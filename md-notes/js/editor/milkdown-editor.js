@@ -21,6 +21,9 @@ import { decidePasteAction } from "./paste-router.js";
 import tableUI, { detectTableGrid } from "./table-ui.js";
 import { extractImages } from "../core/storage/images.js";
 import { detectPreviewKind, needsXmlParsing } from "./preview-lang.js";
+import { buildListMarkdown, planListFormat } from "./list-format.js";
+import { hasKatexHTML, extractTexList, repairKatexPlain } from "./katex-clip.js";
+import { buildInlineTag, buildCodeBlock } from "./text-format.js";
 
 let crepe = null;
 let root = null;
@@ -60,6 +63,136 @@ function insertMarkdown(md) {
 }
 
 const DEFAULT_TABLE_MD = "| 欄 1 | 欄 2 | 欄 3 |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
+
+// ── 清單格式化（BUG-014）─────────────────────────────
+// 中文輸入法下打不出 `1.` / `- ` / `[ ] `（注音的數字鍵是ㄅㄉˇˋㄓ…），
+// 所以提供不依賴打字的入口。詳細原因見 js/editor/list-format.js 檔頭。
+//
+//   ★ 任何一步不成立就「什麼都不做」，絕不動使用者的內容 ——
+//     和 handlePaste 同一個安全原則（最壞情況＝沒反應，不會是內容壞掉）。
+
+/** 找出游標所在的 list_item。回傳 { node, pos }；不在清單裡回 null。 */
+function findListItem($pos) {
+  for (let d = $pos.depth; d > 0; d--) {
+    const node = $pos.node(d);
+    if (node && node.type.name === "list_item") return { node, pos: $pos.before(d) };
+  }
+  return null;
+}
+
+// 上標／下標：把選取文字包成 <sub>…</sub>／<sup>…</sup> 插回原位。
+// 用 parser 解析成「行內節點」再插入 —— 不是插純文字，否則畫面上會是字面標籤且 .md 也不對。
+function runInlineTag(tag) {
+  if (!crepe) return;
+  try {
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const parser = ctx.get(parserCtx);
+      const { state: pmState, dispatch } = view;
+      const { from, to } = pmState.selection;
+      const md = buildInlineTag(tag, pmState.doc.textBetween(from, to, "", ""));
+      if (md == null) return;
+
+      const doc = parser(md);
+      const block = doc && doc.firstChild;
+      if (!block || !block.isTextblock || block.content.childCount === 0) return;
+
+      // 取段落的「內容」而不是段落本身 —— 要插進的是行內位置。
+      dispatch(pmState.tr.replaceWith(from, to, block.content).scrollIntoView());
+      view.focus();
+    });
+  } catch (err) {
+    console.warn("[md-notes] 插入上下標失敗，未做任何變更：", err);
+  }
+}
+
+// 程式碼區塊：把游標所在的整段換成圍欄程式碼區塊。
+// ★ 存在的理由：中文輸入法打不出反引號（注音的 ` 鍵是「˙」），見 text-format.js 檔頭。
+function runCodeBlock() {
+  if (!crepe) return;
+  try {
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const parser = ctx.get(parserCtx);
+      const { state: pmState, dispatch } = view;
+      const { $from } = pmState.selection;
+      const depth = $from.depth;
+      if (depth < 1) return;
+      const block = $from.node(depth);
+      if (!block || !block.isTextblock) return;
+      if (block.type.name === "code_block") return;      // 已經是程式碼區塊了，不重複包
+
+      const doc = parser(buildCodeBlock(block.textContent, ""));
+      if (!doc || !doc.content || doc.content.childCount === 0) return;
+      dispatch(pmState.tr.replaceWith($from.before(depth), $from.after(depth), doc.content).scrollIntoView());
+      view.focus();
+    });
+  } catch (err) {
+    console.warn("[md-notes] 插入程式碼區塊失敗，未做任何變更：", err);
+  }
+}
+
+function runListFormat(kind) {
+  if (!crepe) return;
+  try {
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const parser = ctx.get(parserCtx);
+      const { state: pmState, dispatch } = view;
+      const { $from } = pmState.selection;
+      const li = findListItem($from);
+
+      const plan = planListFormat({
+        kind,
+        inListItem: !!li,
+        checked: li ? li.node.attrs.checked : null,
+      });
+
+      // 已經在清單項裡按「待辦清單」→ 只改 checked 屬性，不重建結構。
+      // 這與 Milkdown 官方 wrapInTaskListInputRule 的做法相同（已讀原始碼確認）。
+      if (plan.action === "toggle-check" && li) {
+        dispatch(pmState.tr.setNodeMarkup(li.pos, undefined, { ...li.node.attrs, checked: plan.checked }));
+        view.focus();
+        return;
+      }
+      if (plan.action !== "markdown") return;   // "none"：刻意不動作
+
+      // 一般段落 → 整段換成清單的 Markdown，交給既有解析器建節點（最保險的路）。
+      const depth = $from.depth;
+      if (depth < 1) return;
+      const block = $from.node(depth);
+      if (!block || !block.isTextblock) return;
+
+      const md = buildListMarkdown(plan.prefix, block.textContent);
+      if (md == null) return;
+      const doc = parser(md);
+      if (!doc || !doc.content || doc.content.childCount === 0) return;
+
+      const insertAt = $from.before(depth);
+      let tr = pmState.tr.replaceWith(insertAt, $from.after(depth), doc.content);
+
+      // ★ BUG-015：待辦清單是兩段式 —— 先建一般清單項，再把 checked 設起來。
+      //   不能直接產生 `- [ ] ` 的 Markdown：GFM 要求方框後面必須有內容，
+      //   空的會被解析成字面文字「[ ]」（實測確認，就是使用者截圖看到的樣子）。
+      //   插入的內容是 list（insertAt）→ list_item（insertAt + 1）。
+      //   萬一結構不如預期就維持一般清單項，不報錯、不丟內容。
+      if (plan.setChecked) {
+        const liPos = insertAt + 1;
+        const li = tr.doc.nodeAt(liPos);
+        if (li && li.type.name === "list_item") {
+          tr = tr.setNodeMarkup(liPos, undefined, { ...li.attrs, checked: false });
+        } else {
+          console.warn("[md-notes] 待辦清單：插入後找不到 list_item，維持一般清單項");
+        }
+      }
+
+      dispatch(tr.scrollIntoView());
+      view.focus();
+    });
+  } catch (err) {
+    console.warn("[md-notes] 套用清單格式失敗，未做任何變更：", err);
+  }
+}
 
 // ★ BUG-003：貼上整段 Markdown 用的。與上面的 insertMarkdown 差別是
 //   「插入全部區塊」而非只插第一個 —— 貼上通常是好幾段文字＋程式碼＋表格。
@@ -258,8 +391,14 @@ function handleEditorPaste(view, event) {
 
       case "table":
         return insertMarkdownBlocks(tableCmd.gridToMarkdown(tableGrid));
-      case "markdown":
-        return insertMarkdownBlocks(toMarkdownForPaste(plain));  // 裸 SVG 會先被包成 ```svg 圍欄
+      case "markdown": {
+        // ★ BUG-016：來源是 KaTeX 渲染畫面時，純文字會有「三份重複」的公式。
+        //   用 HTML 裡 <annotation encoding="application/x-tex"> 的原始 LaTeX 修回 $…$。
+        //   對不上就原樣返回，不會弄壞其他內容。
+        const texts = hasKatexHTML(html) ? extractTexList(html) : [];
+        const fixed = texts.length ? repairKatexPlain(plain, texts) : plain;
+        return insertMarkdownBlocks(toMarkdownForPaste(fixed));  // 裸 SVG 會先被包成 ```svg 圍欄
+      }
       default:
         return false;                                 // 交回 ProseMirror 原本行為
     }
@@ -422,6 +561,16 @@ export async function init(container) {
 
   // 插入表格（工具列「表格」按鈕）：插入預設空表格。
   bus.on("editor:insert-table", () => insertMarkdown(DEFAULT_TABLE_MD));
+
+  // 清單格式化（工具列按鈕／Ctrl+Shift+7 8 9）。中英輸入法模式都能用。
+  bus.on("editor:list-ordered", () => runListFormat("ordered"));
+  bus.on("editor:list-bullet", () => runListFormat("bullet"));
+  bus.on("editor:list-task", () => runListFormat("task"));
+
+  // 上下標與程式碼區塊（同樣是為了中文輸入法也能用）。
+  bus.on("editor:subscript", () => runInlineTag("sub"));
+  bus.on("editor:superscript", () => runInlineTag("sup"));
+  bus.on("editor:code-block", () => runCodeBlock());
 
   // 表格 Excel 式操作介面（右鍵選單／鍵盤／貼上）。只掛一次 DOM 監聽。
   tableUI.init({ run: runTableCommand, query: withView });
